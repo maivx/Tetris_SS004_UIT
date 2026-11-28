@@ -7,6 +7,7 @@
 using namespace std;
 #define H 20
 #define W 15
+#define SCR_W (W*2 + 22)
 char board[H][W] = {};
 
 int x, y;
@@ -14,7 +15,8 @@ int x, y;
 int speed = 500;             // thoi gian cho giua 2 lan roi (ms)
 const int SPEED_STEP = 40;   // moi hang xoa duoc thi giam bay nhieu ms
 const int SPEED_MIN  = 80;   // toc do nhanh nhat
-
+HANDLE hOut;
+CHAR_INFO buf[H * SCR_W];
 // ===================== LOP CHA =====================
 class Blocks {
 protected:
@@ -156,16 +158,49 @@ void initBoard(){
             else board[i][j] = ' ';
 }
 
-void draw(){
-    SetConsoleCursorPosition(GetStdHandle(STD_OUTPUT_HANDLE), {0, 0});
-
-    string s;
-    for (int i = 0; i < H; i++) {
-        for (int j = 0; j < W; j++) s += board[i][j];
-        s += '\n';
+// Ma mau console: 9 xanh duong, 10 xanh la, 11 xanh lo, 12 do, 13 tim, 14 vang, 6 vang sam (gan cam)
+WORD colorOf(char c){
+    switch (c) {
+        case 'I': return 11;   // xanh lo
+        case 'O': return 14;   // vang
+        case 'T': return 13;   // tim
+        case 'S': return 10;   // xanh la
+        case 'Z': return 12;   // do
+        case 'J': return 9;    // xanh duong
+        case 'L': return 6;    // cam (gan dung)
+        case '#': return 8;    // tuong xam
     }
-    s += "Speed: " + to_string(speed) + " ms   \n";
-    cout << s;
+    return 0;
+}
+
+void put(int r, int c, const string& s, WORD a){
+    for (size_t i = 0; i < s.size() && c + (int)i < SCR_W; i++){
+        buf[r*SCR_W + c + i].Char.AsciiChar = s[i];
+        buf[r*SCR_W + c + i].Attributes = a;
+    }
+}
+
+void draw(){
+    for (int i = 0; i < H * SCR_W; i++){
+        buf[i].Char.AsciiChar = ' ';
+        buf[i].Attributes = 7;
+    }
+    // moi o rong 2 ky tu, to mau nen
+    for (int i = 0; i < H; i++)
+        for (int j = 0; j < W; j++){
+            char ch = board[i][j];
+            if (ch == ' ') continue;
+            WORD col = colorOf(ch);
+            WORD attr = (col << 4) | col;
+            buf[i*SCR_W + j*2].Attributes     = attr;
+            buf[i*SCR_W + j*2 + 1].Attributes = attr;
+        }
+    put(1, W*2 + 2, "Speed: " + to_string(speed) + " ms", 14);
+
+    COORD size = {SCR_W, H};
+    COORD zero = {0, 0};
+    SMALL_RECT region = {0, 0, SCR_W - 1, H - 1};
+    WriteConsoleOutputA(hOut, buf, size, zero, &region);
 }
 
 void spawnBlock() {
@@ -225,6 +260,9 @@ void increaseSpeed(){
 int main()
 {
     srand(time(0));
+    hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+	CONSOLE_CURSOR_INFO ci = {1, FALSE};     // an con tro
+	SetConsoleCursorInfo(hOut, &ci);
     initBoard();
     spawnBlock();
     system("cls");
@@ -260,6 +298,8 @@ int main()
                 if (!canMove(0,0)){          // khoi moi khong con cho -> thua
                     block2Board();
                     draw();
+                    COORD p = {0, H + 1};
+					SetConsoleCursorPosition(hOut, p);
                     cout << "GAME OVER\n";
                     break;
                 }
