@@ -12,9 +12,12 @@ char board[H][W] = {};
 
 int x, y;
 
-int speed = 500;             // thoi gian cho giua 2 lan roi (ms)
-const int SPEED_STEP = 40;   // moi hang xoa duoc thi giam bay nhieu ms
+int score = 0, level = 1, totalLines = 0;
+int baseSpeed = 500;         // toc do goc (ms)
+int speed = 500;             // toc do hien tai (ms)
+const int SPEED_STEP = 40;   // moi level giam bay nhieu ms
 const int SPEED_MIN  = 80;   // toc do nhanh nhat
+
 HANDLE hOut;
 CHAR_INFO buf[H * SCR_W];
 // ===================== LOP CHA =====================
@@ -197,7 +200,10 @@ void draw(){
 			buf[i*SCR_W + j*2 + 1].Char.AsciiChar = ']';
 			buf[i*SCR_W + j*2 + 1].Attributes     = attr;
         }
-    put(1, W*2 + 2, "Speed: " + to_string(speed) + " ms", 14);
+    int c = W*2 + 2;
+    put(1, c, "SCORE: " + to_string(score), 14);
+    put(3, c, "LEVEL: " + to_string(level), 11);
+    put(5, c, "LINES: " + to_string(totalLines), 10);
 
     COORD size = {SCR_W, H};
     COORD zero = {0, 0};
@@ -221,42 +227,49 @@ void spawnBlock() {
     if (b == 0 && rand() % 2) cur->rotate();   // khoi I: 50% doc, 50% ngang
 }
 
-void removeLine(){
+// xoa cac hang day, tra ve so hang xoa duoc
+int removeLine(){
+    int cleared = 0;
     int i = H - 2;
     while (i >= 1){
         bool full = true;
         for (int j = 1; j < W - 1; j++)
-            if (board[i][j] == ' '){
-                full = false;
-                break;
-            }
+            if (board[i][j] == ' '){ full = false; break; }
 
         if (full){
             for (int k = i; k > 1; k--)
                 for (int j = 1; j < W - 1; j++)
                     board[k][j] = board[k-1][j];
-
             for (int j = 1; j < W - 1; j++)
                 board[1][j] = ' ';
+            cleared++;
         }
         else i--;
     }
+    return cleared;
 }
 
-int countFullLines(){
-    int cnt = 0;
-    for (int i = 1; i < H-1; i++){
-        bool full = true;
-        for (int j = 1; j < W-1; j++)
-            if (board[i][j] == ' ') { full = false; break; }
-        if (full) cnt++;
-    }
-    return cnt;
-}
-
-void increaseSpeed(){
-    speed -= SPEED_STEP;
+void updateSpeed(){
+    speed = baseSpeed - (level - 1) * SPEED_STEP;
     if (speed < SPEED_MIN) speed = SPEED_MIN;
+}
+
+// 1/2/3/4 hang = 100/300/500/800 diem, nhan voi level
+void addScore(int cleared){
+    static const int pts[5] = {0, 100, 300, 500, 800};
+    if (cleared < 1 || cleared > 4) return;
+    score += pts[cleared] * level;
+    totalLines += cleared;
+    level = totalLines / 10 + 1;         // moi 10 hang len 1 cap
+    updateSpeed();
+}
+
+// dat khoi len ban, an diem, sinh khoi moi. Tra ve false neu thua
+bool lockPiece(){
+    block2Board();
+    addScore(removeLine());
+    spawnBlock();
+    return canMove(0, 0);
 }
 
 int main()
@@ -290,22 +303,14 @@ int main()
         if (now - lastDrop >= (DWORD)speed){
             lastDrop = now;
             if (canMove(0,1)) y++;
-            else{
-                block2Board();
-                int cleared = countFullLines();
-                removeLine();
-                for (int i = 0; i < cleared; i++) increaseSpeed();
-                spawnBlock();
-
-                if (!canMove(0,0)){          // khoi moi khong con cho -> thua
+            else if (!lockPiece()){              // khoi moi khong con cho -> thua
                     block2Board();
                     draw();
                     COORD p = {0, H + 1};
-					SetConsoleCursorPosition(hOut, p);
-                    cout << "GAME OVER\n";
+                    SetConsoleCursorPosition(hOut, p);
+                    cout << "GAME OVER  -  Diem: " << score << "\n";
                     break;
                 }
-            }
             dirty = true;
         }
 
