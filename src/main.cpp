@@ -14,6 +14,8 @@ int x, y;
 
 int score = 0, level = 1, totalLines = 0;
 int baseSpeed = 500;         // toc do goc (ms)
+int highScore = 0;
+string modeName = "Thuong";
 int speed = 500;             // toc do hien tai (ms)
 const int SPEED_STEP = 40;   // moi level giam bay nhieu ms
 const int SPEED_MIN  = 80;   // toc do nhanh nhat
@@ -204,7 +206,8 @@ void draw(bool paused){
     put(1, c, "SCORE: " + to_string(score), 14);
     put(3, c, "LEVEL: " + to_string(level), 11);
     put(5, c, "LINES: " + to_string(totalLines), 10);
-
+    put(7, c, "MODE : " + modeName, 13);
+    put(9, c, "BEST : " + to_string(highScore), 12);
     put(11, c, "A / D   Di chuyen", 7);
     put(12, c, "W       Xoay", 7);
     put(13, c, "X       Tha cham", 7);
@@ -279,14 +282,37 @@ bool lockPiece(){
     return canMove(0, 0);
 }
 
-int main()
-{
-    srand(time(0));
-    hOut = GetStdHandle(STD_OUTPUT_HANDLE);
-    CONSOLE_CURSOR_INFO ci = {1, FALSE};
-    SetConsoleCursorInfo(hOut, &ci);
+void setColor(WORD a){ SetConsoleTextAttribute(hOut, a); }
 
+// tra ve false neu chon thoat
+bool menu(){
+    system("cls");
+    setColor(14); cout << "========== TETRIS ==========\n\n";
+    setColor(15); cout << "Che do thuong (Classic) - chon do kho:\n\n";
+    setColor(10); cout << "  1. De      (khoi roi cham)\n";
+    setColor(14); cout << "  2. Thuong  (toc do vua)\n";
+    setColor(12); cout << "  3. Kho     (khoi roi nhanh)\n";
+    setColor(7);  cout << "  Q. Thoat\n\n";
+    cout << "Phim: A/D di chuyen | W xoay | X tha cham\n";
+    cout << "      Space tha nhanh | P tam dung | Q ve menu\n";
+    while (true){
+        int c = getch();
+        if (c == 0 || c == 224){             // bo qua phim mui ten
+            getch();
+            continue;
+        }
+        if (c == '1'){ baseSpeed = 700; modeName = "De";     return true; }
+        if (c == '2'){ baseSpeed = 500; modeName = "Thuong"; return true; }
+        if (c == '3'){ baseSpeed = 300; modeName = "Kho";    return true; }
+        if (c == 'q' || c == 'Q') return false;
+    }
+}
+
+void playGame(){
+    
     initBoard();
+    score = 0; level = 1; totalLines = 0;
+    updateSpeed();
     spawnBlock();
     system("cls");
 
@@ -334,17 +360,36 @@ int main()
         }
 
         block2Board();
+        if (score > highScore) highScore = score;
         if (dirty) draw(paused);
         Sleep(10);
     }
 
     if (over){
-        draw(false);
-        COORD p = {0, H + 1};
-        SetConsoleCursorPosition(hOut, p);
-        cout << "GAME OVER  -  Diem: " << score << "  Level: " << level << "\n";
-        getch();
+    draw(false);
+    COORD p = {0, H + 1};
+    SetConsoleCursorPosition(hOut, p);
+    setColor(12); cout << "GAME OVER";
+    setColor(7);  cout << "  -  Diem: " << score << "  Level: " << level << "\n";
+    cout << "Nhan phim bat ky de ve menu...";
+    while (kbhit()) getch();                 // xoa phim con sot
+    getch();
     }
+}
+
+int main()
+{
+    srand(time(0));
+    hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_CURSOR_INFO ci = {1, FALSE};
+    SetConsoleCursorInfo(hOut, &ci);
+
+    while (menu())
+        playGame();
+
+    ci.bVisible = TRUE;
+    SetConsoleCursorInfo(hOut, &ci);
+    setColor(7);
     delete cur;
     return 0;
 }
