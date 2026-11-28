@@ -10,8 +10,13 @@ using namespace std;
 char board[H][W] = {};
 
 int x, y, b;
+
+int speed = 500;             // thoi gian cho giua 2 lan roi (ms)
+const int SPEED_STEP = 40;   // moi hang xoa duoc thi giam bay nhieu ms
+const int SPEED_MIN  = 80;   // toc do nhanh nhat
+
 char blocks[][4][4] = {
-	{{' ', 'I', ' ', ' '},
+    {{' ', 'I', ' ', ' '},
      {' ', 'I', ' ', ' '},
      {' ', 'I', ' ', ' '},
      {' ', 'I', ' ', ' '}},
@@ -105,6 +110,7 @@ void draw(){
         for (int j = 0; j < W; j++) s += board[i][j];
         s += '\n';
     }
+    s += "Speed: " + to_string(speed) + " ms   \n";
     cout << s;
 }
 
@@ -139,6 +145,22 @@ void removeLine(){
     }
 }
 
+int countFullLines(){
+    int cnt = 0;
+    for (int i = 1; i < H-1; i++){
+        bool full = true;
+        for (int j = 1; j < W-1; j++)
+            if (board[i][j] == ' ') { full = false; break; }
+        if (full) cnt++;
+    }
+    return cnt;
+}
+
+void increaseSpeed(){
+    speed -= SPEED_STEP;
+    if (speed < SPEED_MIN) speed = SPEED_MIN;
+}
+
 int main()
 {
     srand(time(0));
@@ -147,7 +169,6 @@ int main()
     system("cls");                      // chi xoa man hinh 1 lan luc dau
 
     DWORD lastDrop = GetTickCount();
-    const DWORD dropDelay = 500;        // toc do roi co dinh (ms)
     bool quit = false;
 
     while (!quit){
@@ -171,20 +192,22 @@ int main()
             dirty = true;
         }
 
-        // trong luc theo thoi gian, khong chan viec doc phim
+        // trong luc theo thoi gian, toc do lay tu speed
         DWORD now = GetTickCount();
-        if (now - lastDrop >= dropDelay){
+        if (now - lastDrop >= (DWORD)speed){
             lastDrop = now;
             if (canMove(0,1)) y++;
             else{
                 block2Board();
+                int cleared = countFullLines();
                 removeLine();
+                for (int i = 0; i < cleared; i++) increaseSpeed();
                 spawnBlock();
 
                 if (!canMove(0,0)){          // khoi moi khong con cho -> thua
                     block2Board();
                     draw();
-                    cout << "GAME OVER\n";
+                    cout << "GAME OVER\n";  
                     break;
                 }
             }
