@@ -183,7 +183,7 @@ void put(int r, int c, const string& s, WORD a){
     }
 }
 
-void draw(){
+void draw(bool paused){
     for (int i = 0; i < H * SCR_W; i++){
         buf[i].Char.AsciiChar = ' ';
         buf[i].Attributes = 7;
@@ -205,6 +205,13 @@ void draw(){
     put(3, c, "LEVEL: " + to_string(level), 11);
     put(5, c, "LINES: " + to_string(totalLines), 10);
 
+    put(11, c, "A / D   Di chuyen", 7);
+    put(12, c, "W       Xoay", 7);
+    put(13, c, "X       Tha cham", 7);
+    put(14, c, "Space   Tha nhanh", 7);
+    put(15, c, "P       Tam dung", 7);
+    put(16, c, "Q       Thoat", 7);
+    if (paused) put(18, c, "== TAM DUNG ==", 15);
     COORD size = {SCR_W, H};
     COORD zero = {0, 0};
     SMALL_RECT region = {0, 0, SCR_W - 1, H - 1};
@@ -276,49 +283,68 @@ int main()
 {
     srand(time(0));
     hOut = GetStdHandle(STD_OUTPUT_HANDLE);
-	CONSOLE_CURSOR_INFO ci = {1, FALSE};     // an con tro
-	SetConsoleCursorInfo(hOut, &ci);
+    CONSOLE_CURSOR_INFO ci = {1, FALSE};
+    SetConsoleCursorInfo(hOut, &ci);
+
     initBoard();
     spawnBlock();
     system("cls");
 
     DWORD lastDrop = GetTickCount();
-    bool quit = false;
+    bool quit = false, over = false, paused = false;
 
-    while (!quit){
+    while (!quit && !over){
         boardDelBlock();
         bool dirty = false;
 
-        while (kbhit()){
-            char c = getch();
-            if (c == 'a' && canMove(-1,0)) x--;
-            if (c == 'd' && canMove( 1,0)) x++;
-            if (c == 'x' && canMove( 0,1)) y++;
-            if (c == 'w') tryRotate();
-            if (c == 'q') quit = true;
+        while (kbhit() && !over){
+            int c = getch();
+            if (c == 0 || c == 224){             // phim mui ten: doc va bo ca 2 ma
+                getch();
+                continue;
+            }
+            if (c >= 'A' && c <= 'Z') c += 32;   // doi sang chu thuong
             dirty = true;
+
+            if (c == 'q'){ quit = true; break; }
+            if (c == 'p'){
+                paused = !paused;
+                if (!paused) lastDrop = GetTickCount();
+                continue;
+            }
+            if (paused) continue;
+
+            if (c == 'a' && canMove(-1, 0)) x--;
+            if (c == 'd' && canMove( 1, 0)) x++;
+            if (c == 'x' && canMove( 0, 1)) y++;
+            if (c == 'w') tryRotate();
+            if (c == ' '){                       // tha nhanh
+                while (canMove(0, 1)) y++;
+                if (!lockPiece()) over = true;
+                lastDrop = GetTickCount();
+            }
         }
 
         DWORD now = GetTickCount();
-        if (now - lastDrop >= (DWORD)speed){
+        if (!paused && !over && now - lastDrop >= (DWORD)speed){
             lastDrop = now;
-            if (canMove(0,1)) y++;
-            else if (!lockPiece()){              // khoi moi khong con cho -> thua
-                    block2Board();
-                    draw();
-                    COORD p = {0, H + 1};
-                    SetConsoleCursorPosition(hOut, p);
-                    cout << "GAME OVER  -  Diem: " << score << "\n";
-                    break;
-                }
+            if (canMove(0, 1)) y++;
+            else if (!lockPiece()) over = true;
             dirty = true;
         }
 
         block2Board();
-        if (dirty) draw();
+        if (dirty) draw(paused);
         Sleep(10);
     }
 
+    if (over){
+        draw(false);
+        COORD p = {0, H + 1};
+        SetConsoleCursorPosition(hOut, p);
+        cout << "GAME OVER  -  Diem: " << score << "  Level: " << level << "\n";
+        getch();
+    }
     delete cur;
     return 0;
 }
