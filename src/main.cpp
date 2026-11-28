@@ -2,7 +2,8 @@
 #include <conio.h>
 #include <cstdlib>
 #include <ctime>
-
+#include <windows.h>
+#include <string>
 using namespace std;
 #define H 20
 #define W 15
@@ -10,15 +11,10 @@ char board[H][W] = {};
 
 int x, y, b;
 char blocks[][4][4] = {
-    {{' ', 'I', ' ', ' '},
+	{{' ', 'I', ' ', ' '},
      {' ', 'I', ' ', ' '},
      {' ', 'I', ' ', ' '},
      {' ', 'I', ' ', ' '}},
-
-    {{' ', ' ', ' ', ' '},
-     {'I', 'I', 'I', 'I'},
-     {' ', ' ', ' ', ' '},
-     {' ', ' ', ' ', ' '}},
 
     {{' ', ' ', ' ', ' '},
      {' ', 'O', 'O', ' '},
@@ -55,17 +51,16 @@ char curblocks[4][4];
 
 void rotateBlock() {
     char tmp[4][4];
-    for (int i = 0; i < 4; i++) 
-        for (int j = 0; j < 4; j++) 
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
             tmp[j][3-i] = curblocks[i][j];
-        
-    for (int i = 0; i < 4; i++) 
-        for (int j = 0; j < 4; j++) 
+
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
             curblocks[i][j] = tmp[i][j];
 }
 
 bool canMove(int dx, int dy, bool Rotated = false){
-
     for (int i = 0; i < 4; i++ )
         for (int j = 0; j < 4; j++ ) {
             int ni = Rotated ? j : i;
@@ -79,12 +74,14 @@ bool canMove(int dx, int dy, bool Rotated = false){
         }
     return true;
 }
+
 void block2Board(){
     for (int i = 0; i < 4; i++ )
         for (int j = 0; j < 4; j++ )
             if (curblocks[i][j] != ' ')
                 board[y+i][x+j] = curblocks[i][j];
 }
+
 void boardDelBlock(){
     for (int i = 0; i < 4; i++ )
         for (int j = 0; j < 4; j++ )
@@ -95,22 +92,31 @@ void boardDelBlock(){
 void initBoard(){
     for (int i = 0 ; i < H ; i++)
         for (int j = 0 ; j < W ; j++)
-            if (i == 0 || i == H-1 || j ==0 || j == W-1) board[i][j] = '#';
+            if (i == 0 || i == H-1 || j == 0 || j == W-1) board[i][j] = '#';
             else board[i][j] = ' ';
 }
-void draw(){
-    system("cls");
 
-    for (int i = 0 ; i < H ; i++, cout<<endl)
-        for (int j = 0 ; j < W ; j++) cout<<board[i][j];
+void draw(){
+    // dua con tro ve goc tren trai thay vi xoa man hinh de khong bi nhay
+    SetConsoleCursorPosition(GetStdHandle(STD_OUTPUT_HANDLE), {0, 0});
+
+    string s;
+    for (int i = 0; i < H; i++) {
+        for (int j = 0; j < W; j++) s += board[i][j];
+        s += '\n';
+    }
+    cout << s;
 }
 
 void spawnBlock() {
-    x = 5; y = 1; b = rand()%8;
-    for (int i = 0; i < 4; i++) 
+    x = 5; y = 1; b = rand()%7;          // 7 loai khoi, I chi con 1 khoi trong mang
+    for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++)
             curblocks[i][j] = blocks[b][i][j];
+
+    if (b == 0 && rand()%2) rotateBlock();   // khoi I: 50% doc, 50% ngang
 }
+
 void removeLine(){
     int i = H - 2;
     while (i >= 1){
@@ -138,9 +144,18 @@ int main()
     srand(time(0));
     initBoard();
     spawnBlock();
-    while (1){
+    system("cls");                      // chi xoa man hinh 1 lan luc dau
+
+    DWORD lastDrop = GetTickCount();
+    const DWORD dropDelay = 500;        // toc do roi co dinh (ms)
+    bool quit = false;
+
+    while (!quit){
         boardDelBlock();
-        if (kbhit()){
+        bool dirty = false;
+
+        // doc het tat ca phim dang cho
+        while (kbhit()){
             char c = getch();
             if (c == 'a' && canMove(-1,0)) x--;
             if (c == 'd' && canMove( 1,0)) x++;
@@ -149,20 +164,36 @@ int main()
                 if (canMove(0, 0, true)) rotateBlock();
                 else if (canMove(1, 0, true)) { x++; rotateBlock(); }
                 else if (canMove(-1, 0, true)) { x--; rotateBlock(); }
-                else if (canMove(2, 0, true)) { x += 2; rotateBlock(); } 
+                else if (canMove(2, 0, true)) { x += 2; rotateBlock(); }
                 else if (canMove(-2, 0, true)) { x -= 2; rotateBlock(); }
             }
-            if (c == 'q') break;
+            if (c == 'q') quit = true;
+            dirty = true;
         }
-        if (canMove(0,1)) y++;
-        else{
-            block2Board();
-            removeLine(); 
-            spawnBlock();
+
+        // trong luc theo thoi gian, khong chan viec doc phim
+        DWORD now = GetTickCount();
+        if (now - lastDrop >= dropDelay){
+            lastDrop = now;
+            if (canMove(0,1)) y++;
+            else{
+                block2Board();
+                removeLine();
+                spawnBlock();
+
+                if (!canMove(0,0)){          // khoi moi khong con cho -> thua
+                    block2Board();
+                    draw();
+                    cout << "GAME OVER\n";
+                    break;
+                }
+            }
+            dirty = true;
         }
+
         block2Board();
-        draw();
-        _sleep(500);
+        if (dirty) draw();                  // chi ve khi co thay doi
+        Sleep(10);                          // nghi ngan de do ngon CPU
     }
     return 0;
 }
