@@ -168,7 +168,7 @@ WORD colorOf(char c){
         case 'Z': return 12;   // do
         case 'J': return 9;    // xanh duong
         case 'L': return 6;    // cam (gan dung)
-        case '#': return 8;    // tuong xam
+        case '#': return 7;    // tuong xam sang
     }
     return 0;
 }
@@ -191,9 +191,11 @@ void draw(){
             char ch = board[i][j];
             if (ch == ' ') continue;
             WORD col = colorOf(ch);
-            WORD attr = (col << 4) | col;
-            buf[i*SCR_W + j*2].Attributes     = attr;
-            buf[i*SCR_W + j*2 + 1].Attributes = attr;
+			WORD attr = col << 4;                           // nen mau, chu den
+			buf[i*SCR_W + j*2].Char.AsciiChar     = '[';
+			buf[i*SCR_W + j*2].Attributes         = attr;
+			buf[i*SCR_W + j*2 + 1].Char.AsciiChar = ']';
+			buf[i*SCR_W + j*2 + 1].Attributes     = attr;
         }
     put(1, W*2 + 2, "Speed: " + to_string(speed) + " ms", 14);
 
