@@ -6,6 +6,9 @@
 #include <vector>
 #include <string>
 #include <windows.h>
+#include <fstream>
+#include <algorithm>
+#include <iomanip>
 using namespace std;
 #define H 20
 #define W 15
@@ -483,6 +486,93 @@ void drawFrame(int mode, bool paused, int secLeft){
     shownValid = true;
 }
 
+// ===================== BANG XEP HANG =====================
+const char* LB_FILE = "leaderboard.txt";
+const int LB_MAX = 10;                       // so dong toi da cua bang xep hang
+const double WEEK_SEC = 7.0 * 24 * 3600;     // lam moi sau 7 ngay
+
+struct Entry { string name; int score; };
+vector<Entry> weekly;                        // bang xep hang tuan (giam dan)
+Entry allTime;                               // ky luc moi thoi dai (khong xoa khi sang tuan)
+time_t weekStart = 0;                        // thoi diem bat dau tuan hien tai
+string lastName = "";                        // ten nhap lan truoc
+
+// File: dong 1 = weekStart, dong 2 = ky luc moi thoi dai, cac dong sau = bang tuan ("diem ten")
+void saveLeaderboard(){
+    ofstream f(LB_FILE);
+    if (!f) return;
+    f << (long long)weekStart << "\n";
+    f << allTime.score << " " << (allTime.name.empty() ? "---" : allTime.name) << "\n";
+    for (size_t i = 0; i < weekly.size(); i++)
+        f << weekly[i].score << " " << weekly[i].name << "\n";
+}
+
+void loadLeaderboard(){
+    weekly.clear();
+    allTime.name = "---";
+    allTime.score = 0;
+    time_t now = time(0);
+    weekStart = now;
+
+    ifstream f(LB_FILE);
+    long long ws;
+    if (f && (f >> ws)){
+        weekStart = (time_t)ws;
+        f >> allTime.score >> allTime.name;
+        Entry e;
+        while (f >> e.score >> e.name) weekly.push_back(e);
+    }
+
+    // qua 7 ngay: xoa bang tuan, giu lai ky luc moi thoi dai
+    if (difftime(now, weekStart) >= WEEK_SEC){
+        weekly.clear();
+        weekStart = now;
+    }
+    saveLeaderboard();
+}
+
+// Bo khoang trang, doi khoang trang giua thanh '_', chi giu ky tu in duoc, toi da 12 ky tu
+string cleanName(const string& s){
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == string::npos) return "";
+    size_t b = s.find_last_not_of(" \t\r\n");
+    string r;
+    for (size_t i = a; i <= b && r.size() < 12; i++){
+        unsigned char ch = (unsigned char)s[i];
+        if (ch == ' ' || ch == '\t') r += '_';
+        else if (ch >= 33 && ch < 127) r += (char)ch;
+    }
+    return r;
+}
+
+// Them diem vao bang tuan (moi nguoi chi giu diem cao nhat).
+// Tra ve hang (1..LB_MAX) hoac 0 neu khong vao bang. newAll = true neu pha ky luc moi thoi dai.
+int addToLeaderboard(const string& name, int sc, bool& newAll){
+    newAll = false;
+    if (sc > allTime.score){ allTime.score = sc; allTime.name = name; newAll = true; }
+
+    bool found = false;
+    for (size_t i = 0; i < weekly.size(); i++)
+        if (weekly[i].name == name){
+            found = true;
+            if (sc > weekly[i].score) weekly[i].score = sc;
+            break;
+        }
+    if (!found){
+        Entry e; e.name = name; e.score = sc;
+        weekly.push_back(e);
+    }
+
+    stable_sort(weekly.begin(), weekly.end(),
+                [](const Entry& a, const Entry& b){ return a.score > b.score; });
+    if ((int)weekly.size() > LB_MAX) weekly.resize(LB_MAX);
+    saveLeaderboard();
+
+    for (size_t i = 0; i < weekly.size(); i++)
+        if (weekly[i].name == name) return (int)i + 1;
+    return 0;
+}
+
 // ===================== MENU =====================
 void setColor(WORD a){ SetConsoleTextAttribute(hOut, a); }
 // 1 = Classic, 2 = 2 nguoi, 0 = thoat
@@ -687,6 +777,8 @@ int main()
 {
     srand(time(0));
     hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    loadLeaderboard();
+    highScore = weekly.empty() ? 0 : weekly[0].score;   // BEST = diem cao nhat tuan
     setTimerResolution(true);
     CONSOLE_CURSOR_INFO ci;
     ci.dwSize = 1;
