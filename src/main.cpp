@@ -770,18 +770,52 @@ bool runGame(int mode, int base){
     return true;
 }
 
+// Hoi ten va ghi diem vao bang xep hang (chi Classic)
+void recordScore(int sc){
+    if (sc <= 0) return;
+    setColor(15);
+    cout << "\n  Nhap ten de luu vao bang xep hang";
+    if (!lastName.empty()) cout << " (Enter = " << lastName << ", '-' = bo qua)";
+    else cout << " (Enter = bo qua)";
+    cout << ": ";
+    setColor(7);
+
+    CONSOLE_CURSOR_INFO ci;
+    ci.dwSize = 10; ci.bVisible = TRUE;
+    SetConsoleCursorInfo(hOut, &ci);             // hien con tro de nhap
+    while (kbhit()) getch();
+    string line;
+    getline(cin, line);
+    ci.dwSize = 1; ci.bVisible = FALSE;
+    SetConsoleCursorInfo(hOut, &ci);
+
+    if (line == "-") return;
+    string name = cleanName(line);
+    if (name.empty()) name = lastName;
+    if (name.empty()){ cout << "\n  (Khong luu diem)\n"; return; }
+    lastName = name;
+
+    bool newAll;
+    int rank = addToLeaderboard(name, sc, newAll);
+    setColor(10);
+    if (rank > 0) cout << "\n  Da luu! Xep hang tuan cua " << name << ": #" << rank << "\n";
+    else cout << "\n  Chua vao top " << LB_MAX << " cua tuan nay.\n";
+    if (newAll){ setColor(12); cout << "  KY LUC MOI THOI DAI!\n"; }
+    setColor(7);
+}
+
 // true = choi lai, false = ve menu
 bool resultScreen(int mode){
     system("cls");
-    setColor(14); cout << "============== KET QUA ==============\n\n";
+    setColor(14); cout << "============== TONG KET ==============\n\n";
     if (mode == 1){
         setColor(12); cout << "  GAME OVER\n\n";
         setColor(7);
         cout << "  Che do  : Classic (" << modeName << ")\n";
         cout << "  Diem    : " << pl[0].score << "\n";
-        cout << "  Level   : " << pl[0].level << "\n";
         cout << "  So hang : " << pl[0].lines << "\n";
-        cout << "  Ky luc  : " << highScore << "\n";
+        cout << "  Cap do  : " << pl[0].level << "\n";
+        recordScore(pl[0].score);
     } else {
         setColor(10);
         if (gWinner == 0)      cout << "  NGUOI CHOI 1 THANG!\n\n";
@@ -789,8 +823,13 @@ bool resultScreen(int mode){
         else                   cout << "  HOA!\n\n";
         setColor(7);
         cout << "  Ly do   : " << gReason << "\n\n";
-        cout << "  Nguoi 1 : Diem " << pl[0].score << " | Hang " << pl[0].lines << " | Level " << pl[0].level << "\n";
-        cout << "  Nguoi 2 : Diem " << pl[1].score << " | Hang " << pl[1].lines << " | Level " << pl[1].level << "\n";
+
+        const char* r0 = (gWinner == 0) ? "THANG" : (gWinner == 1 ? "THUA" : "HOA");
+        const char* r1 = (gWinner == 1) ? "THANG" : (gWinner == 0 ? "THUA" : "HOA");
+        cout << "  Nguoi 1 : " << r0 << " | Diem " << pl[0].score
+             << " | Hang " << pl[0].lines << " | Cap " << pl[0].level << "\n";
+        cout << "  Nguoi 2 : " << r1 << " | Diem " << pl[1].score
+             << " | Hang " << pl[1].lines << " | Cap " << pl[1].level << "\n";
     }
     setColor(15);
     cout << "\n  R. Choi lai      M. Ve menu\n";
