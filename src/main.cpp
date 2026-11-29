@@ -123,6 +123,22 @@ struct Seq {
 };
 Seq seq;
 
+// Tao khoi tu ma trong day (loai*2 + huong cua khoi I)
+Blocks* makeBlock(int code){
+    int t = code / 2;
+    Blocks* b;
+    switch (t) {
+        case 0: b = new IBlock(); break;
+        case 1: b = new OBlock(); break;
+        case 2: b = new TBlock(); break;
+        case 3: b = new SBlock(); break;
+        case 4: b = new ZBlock(); break;
+        case 5: b = new JBlock(); break;
+        default: b = new LBlock(); break;
+    }
+    if (t == 0 && (code % 2)) b->rotate();   // khoi I: dung hoac ngang
+    return b;
+}
 
 // ===================== NGUOI CHOI =====================
 class Player {
@@ -160,18 +176,7 @@ public:
 
     void spawn(Seq& s){
         delete cur;
-        int code = s.at(seqIdx++);
-        int t = code / 2;
-        switch (t) {
-            case 0: cur = new IBlock(); break;
-            case 1: cur = new OBlock(); break;
-            case 2: cur = new TBlock(); break;
-            case 3: cur = new SBlock(); break;
-            case 4: cur = new ZBlock(); break;
-            case 5: cur = new JBlock(); break;
-            default: cur = new LBlock(); break;
-        }
-        if (t == 0 && (code % 2)) cur->rotate();   // khoi I: dung hoac ngang
+        cur = makeBlock(s.at(seqIdx++));
         x = 5; y = 1;
     }
 
@@ -428,6 +433,27 @@ void flushRegion(int c0, int c1, int rows){
             shown[r*SCR_W + c] = buf[r*SCR_W + c];
 }
 
+// ve mot o 2 ky tu "[ ]" tai dong r, cot c
+void drawCell(int r, int c, char ch){
+    if (r < 0 || r >= SCR_H || c < 0 || c + 1 >= SCR_W) return;
+    WORD attr = colorOf(ch) << 4;
+    int idx = r*SCR_W + c;
+    buf[idx].Char.AsciiChar     = '[';
+    buf[idx].Attributes         = attr;
+    buf[idx + 1].Char.AsciiChar = ']';
+    buf[idx + 1].Attributes     = attr;
+}
+
+// ve khoi ke tiep cua mot nguoi (ma tran 4x4) tai dong r0, cot c0
+void drawNext(Player& p, int r0, int c0){
+    Blocks* b = makeBlock(seq.at(p.seqIdx));     // phan tu tiep theo cua day = khoi se roi ke tiep
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            if (b->at(i, j) != ' ')
+                drawCell(r0 + i, c0 + j*2, b->at(i, j));
+    delete b;
+}
+
 void drawFrame(int mode, bool paused, int secLeft){
     for (int i = 0; i < SCR_H * SCR_W; i++){
         buf[i].Char.AsciiChar = ' ';
@@ -437,7 +463,7 @@ void drawFrame(int mode, bool paused, int secLeft){
 
     int usedW, usedH;
     if (mode == 1){
-        usedW = W*2 + 24;
+        usedW = W*2 + 28;
         usedH = H;
         int c = W*2 + 2;
         Player& p = pl[0];
@@ -452,6 +478,8 @@ void drawFrame(int mode, bool paused, int secLeft){
         put(14, c, "Space   Tha nhanh", 7);
         put(15, c, "P       Tam dung", 7);
         put(16, c, "Q       Ve menu", 7);
+        put(1, c + 18, "NEXT", 15);
+        drawNext(p, 2, c + 18);
         if (paused) put(18, c, "== TAM DUNG ==", 15);
     } else {
         usedW = 84;
@@ -473,6 +501,10 @@ void drawFrame(int mode, bool paused, int secLeft){
 
         put(15, c, "MODE : " + modeName, 13);
 
+        put(5, c + 16, "NEXT", 15);
+        drawNext(pl[0], 6, c + 13);
+        put(10, c + 16, "NEXT", 15);
+        drawNext(pl[1], 11, c + 13);
         put(H + 1, 0, "P1: A/D di chuyen | W xoay | X tha cham | Space tha nhanh | Q dau hang", 7);
         put(H + 2, 0, "P2: Trai/Phai di chuyen | Len xoay | Xuong tha cham | Enter tha nhanh | / dau hang", 7);
     }
