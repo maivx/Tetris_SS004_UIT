@@ -263,6 +263,43 @@ public:
 };
 
 Player pl[2];
+// ===================== PHIM DIEU KHIEN =====================
+enum { A_LEFT, A_RIGHT, A_ROTATE, A_SOFT, A_HARD, A_QUIT, A_PAUSE, A_COUNT };
+
+int keyMap[2][A_COUNT] = {
+    { 'A', 'D', 'W', 'X', VK_SPACE, 'Q', 'P' },                          // nguoi 1 / classic
+    { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_OEM_2, 0 }        // nguoi 2 (dung o buoc 5)
+};
+bool  keyDown[2][A_COUNT];
+DWORD keyNext[2][A_COUNT];
+
+bool isPressed(int vk){
+    return vk != 0 && (GetAsyncKeyState(vk) & 0x8000) != 0;
+}
+
+void resetKeys(){
+    for (int i = 0; i < 2; i++)
+        for (int a = 0; a < A_COUNT; a++){
+            keyDown[i][a] = isPressed(keyMap[i][a]);   // phim dang giu luc bat dau thi bo qua
+            keyNext[i][a] = 0;
+        }
+}
+
+// true khi vua nhan phim, hoac dang giu va den nhip lap (neu repeat)
+bool keyHit(int pi, int a, bool repeat, DWORD now){
+    bool pr = isPressed(keyMap[pi][a]);
+    if (!pr){ keyDown[pi][a] = false; return false; }
+    if (!keyDown[pi][a]){
+        keyDown[pi][a] = true;
+        keyNext[pi][a] = now + 170;          // do tre truoc khi lap
+        return true;
+    }
+    if (repeat && now >= keyNext[pi][a]){
+        keyNext[pi][a] = now + 50;           // toc do lap
+        return true;
+    }
+    return false;
+}
 
 // ===================== MAU SAC VA VE MAN HINH =====================
 // Ma mau console: 9 xanh duong, 10 xanh la, 11 xanh lo, 12 do, 13 tim, 14 vang, 6 vang sam (gan cam)
@@ -370,32 +407,38 @@ void playGame(){
     Player& p = pl[0];
     seq.v.clear();
     p.reset(baseSpeed, seq);
+    resetKeys();
     system("cls");
 
     bool quit = false, paused = false, dirty = true;
     while (!quit && p.alive){
-        while (kbhit()){
-            int c = getch();
-            if (c == 0 || c == 224){ getch(); continue; }
-            if (c >= 'A' && c <= 'Z') c += 32;   // doi sang chu thuong
+        DWORD now = GetTickCount();
+        while (kbhit()) getch();                 // bo phim trong bo dem console
+
+        bool kl = keyHit(0, A_LEFT,   true,  now);
+        bool kr = keyHit(0, A_RIGHT,  true,  now);
+        bool ks = keyHit(0, A_SOFT,   true,  now);
+        bool kt = keyHit(0, A_ROTATE, false, now);
+        bool kh = keyHit(0, A_HARD,   false, now);
+        bool kq = keyHit(0, A_QUIT,   false, now);
+        bool kp = keyHit(0, A_PAUSE,  false, now);
+
+        if (kq){ quit = true; break; }
+        if (kp){
+            paused = !paused;
+            if (!paused) p.lastDrop = now;
             dirty = true;
-
-            if (c == 'q'){ quit = true; break; }
-            if (c == 'p'){
-                paused = !paused;
-                if (!paused) p.lastDrop = GetTickCount();
-                continue;
-            }
-            if (paused) continue;
-
-            if (c == 'a') p.left();
-            if (c == 'd') p.right();
-            if (c == 'x') p.soft();
-            if (c == 'w') p.rot();
-            if (c == ' ') p.hard(seq);
+        }
+        if (!paused){
+            if (kl) p.left();
+            if (kr) p.right();
+            if (ks) p.soft();
+            if (kt) p.rot();
+            if (kh) p.hard(seq);
+            if (kl || kr || ks || kt || kh) dirty = true;
+            if (p.tick(now, seq)) dirty = true;
         }
 
-        if (!paused && p.tick(GetTickCount(), seq)) dirty = true;
         if (p.score > highScore) highScore = p.score;
         if (dirty){ draw(paused); dirty = false; }
         Sleep(10);
