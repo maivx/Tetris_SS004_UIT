@@ -582,6 +582,7 @@ int menuMode(){
     setColor(15); cout << "Chon che do:\n\n";
     setColor(10); cout << "  1. Classic       (1 nguoi, choi lay diem)\n";
     setColor(11); cout << "  2. 2 nguoi choi  (cung thu tu block, toi da 5 phut)\n";
+    setColor(13); cout << "  3. Bang xep hang tuan\n";
     setColor(7);  cout << "  Q. Thoat\n\n";
     cout << "Classic : A/D di chuyen | W xoay | X tha cham | Space tha nhanh | P tam dung | Q ve menu\n";
     cout << "2 nguoi : P1 = A/D W X Space, Q dau hang\n";
@@ -591,6 +592,7 @@ int menuMode(){
         if (c == 0 || c == 224){ getch(); continue; }
         if (c == '1') return 1;
         if (c == '2') return 2;
+        if (c == '3') return 3;
         if (c == 'q' || c == 'Q') return 0;
     }
 }
@@ -612,6 +614,34 @@ int menuDifficulty(){
         if (c == 'q' || c == 'Q') return 0;
     }
 }
+
+void showLeaderboard(){
+    system("cls");
+    setColor(14); cout << "======== BANG XEP HANG TUAN (Classic) ========\n\n";
+    if (weekly.empty()){
+        setColor(7); cout << "  Chua co ai ghi diem trong tuan nay.\n";
+    }
+    for (size_t i = 0; i < weekly.size(); i++){
+        setColor(i == 0 ? 14 : (i == 1 ? 15 : (i == 2 ? 11 : 7)));
+        cout << "  " << setw(2) << (i + 1) << ". " << left << setw(14) << weekly[i].name
+             << right << setw(8) << weekly[i].score << "\n";
+    }
+    setColor(12);
+    cout << "\n  KY LUC MOI THOI DAI: ";
+    if (allTime.score > 0) cout << allTime.score << " (" << allTime.name << ")\n";
+    else cout << "chua co\n";
+
+    double remain = WEEK_SEC - difftime(time(0), weekStart);
+    if (remain < 0) remain = 0;
+    int hrs = (int)(remain / 3600);
+    setColor(7);
+    cout << "\n  Bang tuan lam moi sau: " << hrs / 24 << " ngay " << hrs % 24 << " gio\n";
+    cout << "  (ky luc moi thoi dai duoc giu lai)\n";
+    cout << "\n  Bam phim bat ky de quay lai...";
+    int c = getch();
+    if (c == 0 || c == 224) getch();
+}
+
 int gWinner = -1;         // -1 hoa, 0 = nguoi 1 thang, 1 = nguoi 2 thang
 string gReason;
 
@@ -788,6 +818,7 @@ int main()
     while (true){
         int mode = menuMode();
         if (mode == 0) break;
+        if (mode == 3){ showLeaderboard(); continue; }
         int base = menuDifficulty();
         if (base == 0) continue;                 // quay lai chon che do
 
