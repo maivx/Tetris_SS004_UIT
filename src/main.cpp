@@ -1,27 +1,26 @@
 #include <iostream>
 #include <conio.h>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
-#include <windows.h>
+#include <vector>
 #include <string>
+#include <windows.h>
 using namespace std;
 #define H 20
 #define W 15
-#define SCR_W (W*2 + 22)
-char board[H][W] = {};
+#define SCR_W 90
+#define SCR_H (H + 5)
 
-int x, y;
-
-int score = 0, level = 1, totalLines = 0;
-int baseSpeed = 500;         // toc do goc (ms)
-int highScore = 0;
-string modeName = "Thuong";
-int speed = 500;             // toc do hien tai (ms)
 const int SPEED_STEP = 40;   // moi level giam bay nhieu ms
 const int SPEED_MIN  = 80;   // toc do nhanh nhat
+const DWORD MATCH_MS = 5 * 60 * 1000;      // tran 2 nguoi toi da 5 phut
+int baseSpeed = 500;         // toc do goc theo do kho (ms)
+int highScore = 0;
+string modeName = "Thuong";
 
 HANDLE hOut;
-CHAR_INFO buf[H * SCR_W];
+CHAR_INFO buf[SCR_H * SCR_W];
 // ===================== LOP CHA =====================
 class Blocks {
 protected:
@@ -49,7 +48,7 @@ public:
     virtual Blocks* clone() const = 0;       // de thu xoay tren ban sao
 };
 
-// ===================== KHOI 2 TRANG THAI =====================
+// ===================== KHOI 2 TRANG THAI (I, S, Z) =====================
 class TwoState : public Blocks {
 protected:
     const char *a, *b;
@@ -88,7 +87,7 @@ public:
     Blocks* clone() const override { return new OBlock(*this); }
 };
 
-// ===================== KHOI XOAY 4 HUONG (dung rotate mac dinh) =====================
+// ===================== KHOI XOAY 4 HUONG (T, J, L) =====================
 class TBlock : public Blocks {
 public:
     TBlock() { load("     T  TTT     "); }
@@ -107,62 +106,203 @@ public:
     Blocks* clone() const override { return new LBlock(*this); }
 };
 
-// ===================== GAME =====================
-Blocks* cur = NULL;
-
-bool fits(const Blocks& blk, int nx, int ny){
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-            if (blk.at(i, j) != ' ') {
-                int xt = nx + j;
-                int yt = ny + i;
-                if (xt < 1 || xt >= W-1 || yt >= H-1) return false;
-                if (board[yt][xt] != ' ') return false;
-            }
-    return true;
-}
-
-bool canMove(int dx, int dy){
-    return fits(*cur, x + dx, y + dy);
-}
-
-// thu xoay tren ban sao, co wall-kick; xoay duoc thi thay khoi hien tai
-void tryRotate(){
-    int kicks[5] = {0, 1, -1, 2, -2};
-    for (int k = 0; k < 5; k++){
-        Blocks* t = cur->clone();
-        t->rotate();                         // goi dung ham xoay theo loai khoi (da hinh)
-        if (fits(*t, x + kicks[k], y)){
-            delete cur;
-            cur = t;
-            x += kicks[k];
-            return;
-        }
-        delete t;
+// ===================== DAY KHOI CHUNG =====================
+// Moi phan tu = loai*2 + (1 neu khoi I sinh ra nam ngang)
+struct Seq {
+    vector<int> v;
+    int at(int i){
+        while ((int)v.size() <= i)
+            v.push_back((rand() % 7) * 2 + rand() % 2);
+        return v[i];
     }
+};
+Seq seq;
+
+
+// ===================== NGUOI CHOI =====================
+class Player {
+public:
+    char board[H][W];
+    Blocks* cur;
+    int x, y, seqIdx;
+    int score, level, lines, baseSpeed, speed;
+    bool alive;
+    DWORD lastDrop;
+
+    Player() : cur(NULL), x(0), y(0), seqIdx(0), score(0), level(1), lines(0),
+               baseSpeed(500), speed(500), alive(true), lastDrop(0) {}
+    ~Player() { delete cur; }
+    Player(const Player&) = delete;
+    Player& operator=(const Player&) = delete;
+
+    void updateSpeed(){
+        speed = baseSpeed - (level - 1) * SPEED_STEP;
+        if (speed < SPEED_MIN) speed = SPEED_MIN;
+    }
+
+    void reset(int base, Seq& s){
+        for (int i = 0; i < H; i++)
+            for (int j = 0; j < W; j++)
+                board[i][j] = (i == 0 || i == H-1 || j == 0 || j == W-1) ? '#' : ' ';
+        score = 0; level = 1; lines = 0;
+        baseSpeed = base;
+        updateSpeed();
+        seqIdx = 0;
+        alive = true;
+        spawn(s);
+        lastDrop = GetTickCount();
+    }
+
+    void spawn(Seq& s){
+        delete cur;
+        int code = s.at(seqIdx++);
+        int t = code / 2;
+        switch (t) {
+            case 0: cur = new IBlock(); break;
+            case 1: cur = new OBlock(); break;
+            case 2: cur = new TBlock(); break;
+            case 3: cur = new SBlock(); break;
+            case 4: cur = new ZBlock(); break;
+            case 5: cur = new JBlock(); break;
+            default: cur = new LBlock(); break;
+        }
+        if (t == 0 && (code % 2)) cur->rotate();   // khoi I: dung hoac ngang
+        x = 5; y = 1;
+    }
+
+    bool fits(const Blocks& blk, int nx, int ny) const {
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++)
+                if (blk.at(i, j) != ' ') {
+                    int xt = nx + j;
+                    int yt = ny + i;
+                    if (xt < 1 || xt >= W-1 || yt >= H-1) return false;
+                    if (board[yt][xt] != ' ') return false;
+                }
+        return true;
+    }
+
+    bool canMove(int dx, int dy) const { return fits(*cur, x + dx, y + dy); }
+
+    void tryRotate(){
+        int kicks[5] = {0, 1, -1, 2, -2};
+        for (int k = 0; k < 5; k++){
+            Blocks* t = cur->clone();
+            t->rotate();                     // da hinh: xoay theo loai khoi
+            if (fits(*t, x + kicks[k], y)){
+                delete cur;
+                cur = t;
+                x += kicks[k];
+                return;
+            }
+            delete t;
+        }
+    }
+
+    // xoa cac hang day, tra ve so hang xoa duoc
+    int removeLine(){
+        int cleared = 0;
+        int i = H - 2;
+        while (i >= 1){
+            bool full = true;
+            for (int j = 1; j < W - 1; j++)
+                if (board[i][j] == ' '){ full = false; break; }
+
+            if (full){
+                for (int k = i; k > 1; k--)
+                    for (int j = 1; j < W - 1; j++)
+                        board[k][j] = board[k-1][j];
+                for (int j = 1; j < W - 1; j++)
+                    board[1][j] = ' ';
+                cleared++;
+            }
+            else i--;
+        }
+        return cleared;
+    }
+
+    // 1/2/3/4 hang = 100/300/500/800 diem, nhan voi level
+    void addScore(int cleared){
+        static const int pts[5] = {0, 100, 300, 500, 800};
+        if (cleared < 1 || cleared > 4) return;
+        score += pts[cleared] * level;
+        lines += cleared;
+        level = lines / 10 + 1;              // moi 10 hang len 1 cap
+        updateSpeed();
+    }
+
+    // dat khoi len ban, an diem, sinh khoi moi; khoi moi khong con cho -> thua
+    void lock(Seq& s){
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++)
+                if (cur->at(i, j) != ' ')
+                    board[y+i][x+j] = cur->at(i, j);
+        addScore(removeLine());
+        spawn(s);
+        if (!canMove(0, 0)) alive = false;
+    }
+
+    void left()  { if (alive && canMove(-1, 0)) x--; }
+    void right() { if (alive && canMove( 1, 0)) x++; }
+    void soft()  { if (alive && canMove( 0, 1)) y++; }
+    void rot()   { if (alive) tryRotate(); }
+    void hard(Seq& s){
+        if (!alive) return;
+        while (canMove(0, 1)) y++;
+        lock(s);
+        lastDrop = GetTickCount();
+    }
+
+    // trong luc theo thoi gian; tra ve true neu co thay doi
+    bool tick(DWORD now, Seq& s){
+        if (!alive || (int)(now - lastDrop) < speed) return false;   // so sanh co dau
+        lastDrop = now;
+        if (canMove(0, 1)) y++;
+        else lock(s);
+        return true;
+    }
+};
+
+Player pl[2];
+// ===================== PHIM DIEU KHIEN =====================
+enum { A_LEFT, A_RIGHT, A_ROTATE, A_SOFT, A_HARD, A_QUIT, A_PAUSE, A_COUNT };
+
+int keyMap[2][A_COUNT] = {
+    { 'A', 'D', 'W', 'X', VK_SPACE, 'Q', 'P' },                          // nguoi 1 / classic
+    { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_OEM_2, 0 }        // nguoi 2 (dung o buoc 5)
+};
+bool  keyDown[2][A_COUNT];
+DWORD keyNext[2][A_COUNT];
+
+bool isPressed(int vk){
+    return vk != 0 && (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
 
-void block2Board(){
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-            if (cur->at(i, j) != ' ')
-                board[y+i][x+j] = cur->at(i, j);
+void resetKeys(){
+    for (int i = 0; i < 2; i++)
+        for (int a = 0; a < A_COUNT; a++){
+            keyDown[i][a] = isPressed(keyMap[i][a]);   // phim dang giu luc bat dau thi bo qua
+            keyNext[i][a] = 0;
+        }
 }
 
-void boardDelBlock(){
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-            if (cur->at(i, j) != ' ')
-                board[y+i][x+j] = ' ';
+// true khi vua nhan phim, hoac dang giu va den nhip lap (neu repeat)
+bool keyHit(int pi, int a, bool repeat, DWORD now){
+    bool pr = isPressed(keyMap[pi][a]);
+    if (!pr){ keyDown[pi][a] = false; return false; }
+    if (!keyDown[pi][a]){
+        keyDown[pi][a] = true;
+        keyNext[pi][a] = now + 170;          // do tre truoc khi lap
+        return true;
+    }
+    if (repeat && now >= keyNext[pi][a]){
+        keyNext[pi][a] = now + 50;           // toc do lap
+        return true;
+    }
+    return false;
 }
 
-void initBoard(){
-    for (int i = 0 ; i < H ; i++)
-        for (int j = 0 ; j < W ; j++)
-            if (i == 0 || i == H-1 || j == 0 || j == W-1) board[i][j] = '#';
-            else board[i][j] = ' ';
-}
-
+// ===================== MAU SAC VA VE MAN HINH =====================
 // Ma mau console: 9 xanh duong, 10 xanh la, 11 xanh lo, 12 do, 13 tim, 14 vang, 6 vang sam (gan cam)
 WORD colorOf(char c){
     switch (c) {
@@ -179,201 +319,262 @@ WORD colorOf(char c){
 }
 
 void put(int r, int c, const string& s, WORD a){
+    if (r < 0 || r >= SCR_H) return;
     for (size_t i = 0; i < s.size() && c + (int)i < SCR_W; i++){
         buf[r*SCR_W + c + i].Char.AsciiChar = s[i];
         buf[r*SCR_W + c + i].Attributes = a;
     }
 }
 
-void draw(bool paused){
-    for (int i = 0; i < H * SCR_W; i++){
+string two(int v){ return string(v < 10 ? "0" : "") + to_string(v); }
+
+// ve ban co cua mot nguoi tai cot ox (moi o 2 ky tu, "[ ]" chu den tren nen mau)
+void drawBoard(Player& p, int ox){
+    char t[H][W];
+    memcpy(t, p.board, sizeof(t));
+    if (p.alive && p.cur)
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++)
+                if (p.cur->at(i, j) != ' ')
+                    t[p.y + i][p.x + j] = p.cur->at(i, j);
+
+    for (int i = 0; i < H; i++)
+        for (int j = 0; j < W; j++){
+            char ch = t[i][j];
+            if (ch == ' ') continue;
+            WORD attr = colorOf(ch) << 4;            // nen mau, chu den
+            int idx = i*SCR_W + ox + j*2;
+            buf[idx].Char.AsciiChar     = '[';
+            buf[idx].Attributes         = attr;
+            buf[idx + 1].Char.AsciiChar = ']';
+            buf[idx + 1].Attributes     = attr;
+        }
+}
+
+void drawFrame(int mode, bool paused, int secLeft){
+    for (int i = 0; i < SCR_H * SCR_W; i++){
         buf[i].Char.AsciiChar = ' ';
         buf[i].Attributes = 7;
     }
-    // moi o rong 2 ky tu, to mau nen
-    for (int i = 0; i < H; i++)
-        for (int j = 0; j < W; j++){
-            char ch = board[i][j];
-            if (ch == ' ') continue;
-            WORD col = colorOf(ch);
-			WORD attr = col << 4;                           // nen mau, chu den
-			buf[i*SCR_W + j*2].Char.AsciiChar     = '[';
-			buf[i*SCR_W + j*2].Attributes         = attr;
-			buf[i*SCR_W + j*2 + 1].Char.AsciiChar = ']';
-			buf[i*SCR_W + j*2 + 1].Attributes     = attr;
-        }
-    int c = W*2 + 2;
-    put(1, c, "SCORE: " + to_string(score), 14);
-    put(3, c, "LEVEL: " + to_string(level), 11);
-    put(5, c, "LINES: " + to_string(totalLines), 10);
-    put(7, c, "MODE : " + modeName, 13);
-    put(9, c, "BEST : " + to_string(highScore), 12);
-    put(11, c, "A / D   Di chuyen", 7);
-    put(12, c, "W       Xoay", 7);
-    put(13, c, "X       Tha cham", 7);
-    put(14, c, "Space   Tha nhanh", 7);
-    put(15, c, "P       Tam dung", 7);
-    put(16, c, "Q       Thoat", 7);
-    if (paused) put(18, c, "== TAM DUNG ==", 15);
-    COORD size = {SCR_W, H};
-    COORD zero = {0, 0};
-    SMALL_RECT region = {0, 0, SCR_W - 1, H - 1};
+    drawBoard(pl[0], 0);
+
+    int usedW, usedH;
+    if (mode == 1){
+        usedW = W*2 + 24;
+        usedH = H;
+        int c = W*2 + 2;
+        Player& p = pl[0];
+        put(1, c, "SCORE: " + to_string(p.score), 14);
+        put(3, c, "LEVEL: " + to_string(p.level), 11);
+        put(5, c, "LINES: " + to_string(p.lines), 10);
+        put(7, c, "MODE : " + modeName, 13);
+        put(9, c, "BEST : " + to_string(highScore), 12);
+        put(11, c, "A / D   Di chuyen", 7);
+        put(12, c, "W       Xoay", 7);
+        put(13, c, "X       Tha cham", 7);
+        put(14, c, "Space   Tha nhanh", 7);
+        put(15, c, "P       Tam dung", 7);
+        put(16, c, "Q       Ve menu", 7);
+        if (paused) put(18, c, "== TAM DUNG ==", 15);
+    } else {
+        usedW = 84;
+        usedH = H + 3;
+        drawBoard(pl[1], 54);
+        int c = 31;
+        put(1, c, "== 2 NGUOI CHOI ==", 15);
+        put(3, c, "THOI GIAN: " + two(secLeft / 60) + ":" + two(secLeft % 60), 14);
+
+        put(5, c, "<< NGUOI CHOI 1", 11);
+        put(6, c, "DIEM : " + to_string(pl[0].score), 14);
+        put(7, c, "LEVEL: " + to_string(pl[0].level), 11);
+        put(8, c, "HANG : " + to_string(pl[0].lines), 10);
+
+        put(10, c, "NGUOI CHOI 2 >>", 13);
+        put(11, c, "DIEM : " + to_string(pl[1].score), 14);
+        put(12, c, "LEVEL: " + to_string(pl[1].level), 11);
+        put(13, c, "HANG : " + to_string(pl[1].lines), 10);
+
+        put(15, c, "MODE : " + modeName, 13);
+
+        put(H + 1, 0, "P1: A/D di chuyen | W xoay | X tha cham | Space tha nhanh | Q dau hang", 7);
+        put(H + 2, 0, "P2: Trai/Phai di chuyen | Len xoay | Xuong tha cham | Enter tha nhanh | / dau hang", 7);
+    }
+
+    COORD size; size.X = SCR_W; size.Y = SCR_H;
+    COORD zero; zero.X = 0; zero.Y = 0;
+    SMALL_RECT region;
+    region.Left = 0; region.Top = 0;
+    region.Right = (SHORT)(usedW - 1);
+    region.Bottom = (SHORT)(usedH - 1);
     WriteConsoleOutputA(hOut, buf, size, zero, &region);
 }
 
-void spawnBlock() {
-    delete cur;
-    x = 5; y = 1;
-    int b = rand() % 7;
-    switch (b) {
-        case 0: cur = new IBlock(); break;
-        case 1: cur = new OBlock(); break;
-        case 2: cur = new TBlock(); break;
-        case 3: cur = new SBlock(); break;
-        case 4: cur = new ZBlock(); break;
-        case 5: cur = new JBlock(); break;
-        default: cur = new LBlock(); break;
-    }
-    if (b == 0 && rand() % 2) cur->rotate();   // khoi I: 50% doc, 50% ngang
-}
-
-// xoa cac hang day, tra ve so hang xoa duoc
-int removeLine(){
-    int cleared = 0;
-    int i = H - 2;
-    while (i >= 1){
-        bool full = true;
-        for (int j = 1; j < W - 1; j++)
-            if (board[i][j] == ' '){ full = false; break; }
-
-        if (full){
-            for (int k = i; k > 1; k--)
-                for (int j = 1; j < W - 1; j++)
-                    board[k][j] = board[k-1][j];
-            for (int j = 1; j < W - 1; j++)
-                board[1][j] = ' ';
-            cleared++;
-        }
-        else i--;
-    }
-    return cleared;
-}
-
-void updateSpeed(){
-    speed = baseSpeed - (level - 1) * SPEED_STEP;
-    if (speed < SPEED_MIN) speed = SPEED_MIN;
-}
-
-// 1/2/3/4 hang = 100/300/500/800 diem, nhan voi level
-void addScore(int cleared){
-    static const int pts[5] = {0, 100, 300, 500, 800};
-    if (cleared < 1 || cleared > 4) return;
-    score += pts[cleared] * level;
-    totalLines += cleared;
-    level = totalLines / 10 + 1;         // moi 10 hang len 1 cap
-    updateSpeed();
-}
-
-// dat khoi len ban, an diem, sinh khoi moi. Tra ve false neu thua
-bool lockPiece(){
-    block2Board();
-    addScore(removeLine());
-    spawnBlock();
-    return canMove(0, 0);
-}
-
+// ===================== MENU =====================
 void setColor(WORD a){ SetConsoleTextAttribute(hOut, a); }
-
-// tra ve false neu chon thoat
-bool menu(){
+// 1 = Classic, 2 = 2 nguoi, 0 = thoat
+int menuMode(){
     system("cls");
     setColor(14); cout << "========== TETRIS ==========\n\n";
-    setColor(15); cout << "Che do thuong (Classic) - chon do kho:\n\n";
+    setColor(15); cout << "Chon che do:\n\n";
+    setColor(10); cout << "  1. Classic       (1 nguoi, choi lay diem)\n";
+    setColor(11); cout << "  2. 2 nguoi choi  (cung thu tu block, toi da 5 phut)\n";
+    setColor(7);  cout << "  Q. Thoat\n\n";
+    cout << "Classic : A/D di chuyen | W xoay | X tha cham | Space tha nhanh | P tam dung | Q ve menu\n";
+    cout << "2 nguoi : P1 = A/D W X Space, Q dau hang\n";
+    cout << "          P2 = phim mui ten, Enter tha nhanh, / dau hang\n";
+    while (true){
+        int c = getch();
+        if (c == 0 || c == 224){ getch(); continue; }
+        if (c == '1') return 1;
+        if (c == '2') return 2;
+        if (c == 'q' || c == 'Q') return 0;
+    }
+}
+
+// tra ve toc do goc (ms), 0 = quay lai
+int menuDifficulty(){
+    system("cls");
+    setColor(14); cout << "========== DO KHO ==========\n\n";
     setColor(10); cout << "  1. De      (khoi roi cham)\n";
     setColor(14); cout << "  2. Thuong  (toc do vua)\n";
     setColor(12); cout << "  3. Kho     (khoi roi nhanh)\n";
-    setColor(7);  cout << "  Q. Thoat\n\n";
-    cout << "Phim: A/D di chuyen | W xoay | X tha cham\n";
-    cout << "      Space tha nhanh | P tam dung | Q ve menu\n";
+    setColor(7);  cout << "  Q. Quay lai\n";
     while (true){
         int c = getch();
-        if (c == 0 || c == 224){             // bo qua phim mui ten
-            getch();
-            continue;
-        }
-        if (c == '1'){ baseSpeed = 700; modeName = "De";     return true; }
-        if (c == '2'){ baseSpeed = 500; modeName = "Thuong"; return true; }
-        if (c == '3'){ baseSpeed = 300; modeName = "Kho";    return true; }
-        if (c == 'q' || c == 'Q') return false;
+        if (c == 0 || c == 224){ getch(); continue; }
+        if (c == '1'){ modeName = "De";     return 700; }
+        if (c == '2'){ modeName = "Thuong"; return 500; }
+        if (c == '3'){ modeName = "Kho";    return 300; }
+        if (c == 'q' || c == 'Q') return 0;
     }
 }
+int gWinner = -1;         // -1 hoa, 0 = nguoi 1 thang, 1 = nguoi 2 thang
+string gReason;
 
-void playGame(){
-    
-    initBoard();
-    score = 0; level = 1; totalLines = 0;
-    updateSpeed();
-    spawnBlock();
+int cmpScore(){
+    if (pl[0].score > pl[1].score) return 0;
+    if (pl[1].score > pl[0].score) return 1;
+    return -1;
+}
+
+// tra ve false neu ve menu ngay (Classic bam Q), true neu van ket thuc (hien ket qua)
+bool runGame(int mode, int base){
+    int n = (mode == 1) ? 1 : 2;
+    seq.v.clear();
+    for (int i = 0; i < n; i++) pl[i].reset(base, seq);
+    resetKeys();
+    gWinner = -1;
+    gReason = "";
     system("cls");
 
-    DWORD lastDrop = GetTickCount();
-    bool quit = false, over = false, paused = false;
+    DWORD start = GetTickCount();
+    bool paused = false, ended = false, toMenu = false, dirty = true;
+    int shownSec = -1, secLeft = 0;
 
-    while (!quit && !over){
-        boardDelBlock();
-        bool dirty = false;
-
-        while (kbhit() && !over){
-            int c = getch();
-            if (c == 0 || c == 224){             // phim mui ten: doc va bo ca 2 ma
-                getch();
-                continue;
-            }
-            if (c >= 'A' && c <= 'Z') c += 32;   // doi sang chu thuong
-            dirty = true;
-
-            if (c == 'q'){ quit = true; break; }
-            if (c == 'p'){
-                paused = !paused;
-                if (!paused) lastDrop = GetTickCount();
-                continue;
-            }
-            if (paused) continue;
-
-            if (c == 'a' && canMove(-1, 0)) x--;
-            if (c == 'd' && canMove( 1, 0)) x++;
-            if (c == 'x' && canMove( 0, 1)) y++;
-            if (c == 'w') tryRotate();
-            if (c == ' '){                       // tha nhanh
-                while (canMove(0, 1)) y++;
-                if (!lockPiece()) over = true;
-                lastDrop = GetTickCount();
-            }
-        }
-
+    while (!ended){
         DWORD now = GetTickCount();
-        if (!paused && !over && now - lastDrop >= (DWORD)speed){
-            lastDrop = now;
-            if (canMove(0, 1)) y++;
-            else if (!lockPiece()) over = true;
-            dirty = true;
+        while (kbhit()) getch();                 // bo phim trong bo dem console
+
+        for (int i = 0; i < n; i++){
+            Player& p = pl[i];
+            bool kl = keyHit(i, A_LEFT,   true,  now);
+            bool kr = keyHit(i, A_RIGHT,  true,  now);
+            bool ks = keyHit(i, A_SOFT,   true,  now);
+            bool kt = keyHit(i, A_ROTATE, false, now);
+            bool kh = keyHit(i, A_HARD,   false, now);
+            bool kq = keyHit(i, A_QUIT,   false, now);
+            bool kp = (mode == 1) ? keyHit(i, A_PAUSE, false, now) : false;   // chi Classic co tam dung
+
+            if (kq){
+                if (mode == 1) toMenu = true;
+                else {                           // dau hang: nguoi bam thua
+                    gWinner = 1 - i;
+                    gReason = string("Nguoi choi ") + (i == 0 ? "1" : "2") + " dau hang";
+                }
+                ended = true;
+                break;
+            }
+            if (kp){
+                paused = !paused;
+                if (!paused) p.lastDrop = now;
+                dirty = true;
+            }
+            if (!paused && p.alive){
+                if (kl) p.left();
+                if (kr) p.right();
+                if (ks) p.soft();
+                if (kt) p.rot();
+                if (kh) p.hard(seq);
+                if (kl || kr || ks || kt || kh) dirty = true;
+            }
+        }
+        if (ended) break;
+
+        if (!paused)
+            for (int i = 0; i < n; i++)
+                if (pl[i].tick(now, seq)) dirty = true;
+
+        // kiem tra ket thuc
+        if (mode == 1){
+            if (pl[0].score > highScore) highScore = pl[0].score;
+            if (!pl[0].alive){ ended = true; gReason = "GAME OVER"; }
+        } else {
+            bool d0 = !pl[0].alive, d1 = !pl[1].alive;
+            if (d0 || d1){
+                ended = true;
+                if (d0 && d1){ gWinner = cmpScore(); gReason = "Ca hai day bang cung luc, so sanh diem"; }
+                else if (d0){ gWinner = 1; gReason = "Nguoi choi 1 day bang"; }
+                else        { gWinner = 0; gReason = "Nguoi choi 2 day bang"; }
+            } else if (now - start >= MATCH_MS){
+                ended = true;
+                gWinner = cmpScore();
+                gReason = "Het 5 phut, so sanh diem";
+            }
+            secLeft = (now - start >= MATCH_MS) ? 0 : (int)((MATCH_MS - (now - start) + 999) / 1000);
+            if (secLeft != shownSec){ shownSec = secLeft; dirty = true; }
         }
 
-        block2Board();
-        if (score > highScore) highScore = score;
-        if (dirty) draw(paused);
+        if (dirty){ drawFrame(mode, paused, secLeft); dirty = false; }
         Sleep(10);
     }
 
-    if (over){
-    draw(false);
-    COORD p = {0, H + 1};
-    SetConsoleCursorPosition(hOut, p);
-    setColor(12); cout << "GAME OVER";
-    setColor(7);  cout << "  -  Diem: " << score << "  Level: " << level << "\n";
-    cout << "Nhan phim bat ky de ve menu...";
-    while (kbhit()) getch();                 // xoa phim con sot
-    getch();
+    if (toMenu) return false;
+    drawFrame(mode, false, secLeft);             // khung hinh cuoi
+    Sleep(1500);
+    while (kbhit()) getch();
+    return true;
+}
+
+// true = choi lai, false = ve menu
+bool resultScreen(int mode){
+    system("cls");
+    setColor(14); cout << "============== KET QUA ==============\n\n";
+    if (mode == 1){
+        setColor(12); cout << "  GAME OVER\n\n";
+        setColor(7);
+        cout << "  Che do  : Classic (" << modeName << ")\n";
+        cout << "  Diem    : " << pl[0].score << "\n";
+        cout << "  Level   : " << pl[0].level << "\n";
+        cout << "  So hang : " << pl[0].lines << "\n";
+        cout << "  Ky luc  : " << highScore << "\n";
+    } else {
+        setColor(10);
+        if (gWinner == 0)      cout << "  NGUOI CHOI 1 THANG!\n\n";
+        else if (gWinner == 1) cout << "  NGUOI CHOI 2 THANG!\n\n";
+        else                   cout << "  HOA!\n\n";
+        setColor(7);
+        cout << "  Ly do   : " << gReason << "\n\n";
+        cout << "  Nguoi 1 : Diem " << pl[0].score << " | Hang " << pl[0].lines << " | Level " << pl[0].level << "\n";
+        cout << "  Nguoi 2 : Diem " << pl[1].score << " | Hang " << pl[1].lines << " | Level " << pl[1].level << "\n";
+    }
+    setColor(15);
+    cout << "\n  R. Choi lai      M. Ve menu\n";
+    setColor(7);
+    while (true){
+        int c = getch();
+        if (c == 0 || c == 224){ getch(); continue; }
+        if (c == 'r' || c == 'R') return true;
+        if (c == 'm' || c == 'M') return false;
     }
 }
 
@@ -381,15 +582,25 @@ int main()
 {
     srand(time(0));
     hOut = GetStdHandle(STD_OUTPUT_HANDLE);
-    CONSOLE_CURSOR_INFO ci = {1, FALSE};
+    CONSOLE_CURSOR_INFO ci;
+    ci.dwSize = 1;
+    ci.bVisible = FALSE;
     SetConsoleCursorInfo(hOut, &ci);
 
-    while (menu())
-        playGame();
+    while (true){
+        int mode = menuMode();
+        if (mode == 0) break;
+        int base = menuDifficulty();
+        if (base == 0) continue;                 // quay lai chon che do
+
+        while (true){
+            if (!runGame(mode, base)) break;     // Q: ve menu
+            if (!resultScreen(mode)) break;      // M: ve menu, R: choi lai
+        }
+    }
 
     ci.bVisible = TRUE;
     SetConsoleCursorInfo(hOut, &ci);
     setColor(7);
-    delete cur;
     return 0;
 }
