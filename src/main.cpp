@@ -380,40 +380,55 @@ void draw(bool paused){
 
 // ===================== MENU =====================
 void setColor(WORD a){ SetConsoleTextAttribute(hOut, a); }
-
-// tra ve false neu chon thoat
-bool menu(){
+// 1 = Classic, 2 = 2 nguoi, 0 = thoat
+int menuMode(){
     system("cls");
     setColor(14); cout << "========== TETRIS ==========\n\n";
-    setColor(15); cout << "Che do thuong (Classic) - chon do kho:\n\n";
-    setColor(10); cout << "  1. De      (khoi roi cham)\n";
-    setColor(14); cout << "  2. Thuong  (toc do vua)\n";
-    setColor(12); cout << "  3. Kho     (khoi roi nhanh)\n";
+    setColor(15); cout << "Chon che do:\n\n";
+    setColor(10); cout << "  1. Classic       (1 nguoi, choi lay diem)\n";
+    setColor(11); cout << "  2. 2 nguoi choi  (cung may, toi da 5 phut)\n";
     setColor(7);  cout << "  Q. Thoat\n\n";
-    cout << "Phim: A/D di chuyen | W xoay | X tha cham\n";
-    cout << "      Space tha nhanh | P tam dung | Q ve menu\n";
+    cout << "Classic : A/D di chuyen | W xoay | X tha cham | Space tha nhanh | P tam dung | Q ve menu\n";
+    cout << "2 nguoi : P1 = A/D W X Space, Q dau hang\n";
+    cout << "          P2 = phim mui ten, Enter tha nhanh, / dau hang\n";
     while (true){
         int c = getch();
         if (c == 0 || c == 224){ getch(); continue; }
-        if (c == '1'){ baseSpeed = 700; modeName = "De";     return true; }
-        if (c == '2'){ baseSpeed = 500; modeName = "Thuong"; return true; }
-        if (c == '3'){ baseSpeed = 300; modeName = "Kho";    return true; }
-        if (c == 'q' || c == 'Q') return false;
+        if (c == '1') return 1;
+        if (c == '2') return 2;
+        if (c == 'q' || c == 'Q') return 0;
     }
 }
 
-// ===================== VONG CHOI =====================
-void playGame(){
+// tra ve toc do goc (ms), 0 = quay lai
+int menuDifficulty(){
+    system("cls");
+    setColor(14); cout << "========== DO KHO ==========\n\n";
+    setColor(10); cout << "  1. De      (khoi roi cham)\n";
+    setColor(14); cout << "  2. Thuong  (toc do vua)\n";
+    setColor(12); cout << "  3. Kho     (khoi roi nhanh)\n";
+    setColor(7);  cout << "  Q. Quay lai\n";
+    while (true){
+        int c = getch();
+        if (c == 0 || c == 224){ getch(); continue; }
+        if (c == '1'){ modeName = "De";     return 700; }
+        if (c == '2'){ modeName = "Thuong"; return 500; }
+        if (c == '3'){ modeName = "Kho";    return 300; }
+        if (c == 'q' || c == 'Q') return 0;
+    }
+}
+// tra ve false neu ve menu ngay (bam Q), true neu van ket thuc (hien ket qua)
+bool runGame(int mode, int base){
     Player& p = pl[0];
     seq.v.clear();
-    p.reset(baseSpeed, seq);
+    p.reset(base, seq);
     resetKeys();
     system("cls");
 
     bool quit = false, paused = false, dirty = true;
     while (!quit && p.alive){
         DWORD now = GetTickCount();
-        while (kbhit()) getch();                 // bo phim trong bo dem console
+        while (kbhit()) getch();
 
         bool kl = keyHit(0, A_LEFT,   true,  now);
         bool kr = keyHit(0, A_RIGHT,  true,  now);
@@ -444,15 +459,32 @@ void playGame(){
         Sleep(10);
     }
 
-    if (!quit){                                  // thua
-        draw(false);
-        COORD pos; pos.X = 0; pos.Y = H + 1;
-        SetConsoleCursorPosition(hOut, pos);
-        setColor(12); cout << "GAME OVER";
-        setColor(7);  cout << "  -  Diem: " << p.score << "  Level: " << p.level << "\n";
-        cout << "Nhan phim bat ky de ve menu...";
-        while (kbhit()) getch();
-        getch();
+    if (quit) return false;
+    draw(false);                                 // khung hinh cuoi
+    Sleep(1500);
+    while (kbhit()) getch();
+    return true;
+}
+
+// true = choi lai, false = ve menu
+bool resultScreen(int mode){
+    system("cls");
+    setColor(14); cout << "============== KET QUA ==============\n\n";
+    setColor(12); cout << "  GAME OVER\n\n";
+    setColor(7);
+    cout << "  Che do  : Classic (" << modeName << ")\n";
+    cout << "  Diem    : " << pl[0].score << "\n";
+    cout << "  Level   : " << pl[0].level << "\n";
+    cout << "  So hang : " << pl[0].lines << "\n";
+    cout << "  Ky luc  : " << highScore << "\n";
+    setColor(15);
+    cout << "\n  R. Choi lai      M. Ve menu\n";
+    setColor(7);
+    while (true){
+        int c = getch();
+        if (c == 0 || c == 224){ getch(); continue; }
+        if (c == 'r' || c == 'R') return true;
+        if (c == 'm' || c == 'M') return false;
     }
 }
 
@@ -462,11 +494,26 @@ int main()
     hOut = GetStdHandle(STD_OUTPUT_HANDLE);
     CONSOLE_CURSOR_INFO ci;
     ci.dwSize = 1;
-    ci.bVisible = FALSE;                         // an con tro
+    ci.bVisible = FALSE;
     SetConsoleCursorInfo(hOut, &ci);
 
-    while (menu())
-        playGame();
+    while (true){
+        int mode = menuMode();
+        if (mode == 0) break;
+        if (mode == 2){                          // tam thoi, se thay o buoc 5
+            system("cls");
+            cout << "Che do 2 nguoi se them o buoc tiep theo.\nBam phim bat ky...";
+            getch();
+            continue;
+        }
+        int base = menuDifficulty();
+        if (base == 0) continue;                 // quay lai chon che do
+
+        while (true){
+            if (!runGame(mode, base)) break;     // Q: ve menu
+            if (!resultScreen(mode)) break;      // M: ve menu, R: choi lai
+        }
+    }
 
     ci.bVisible = TRUE;
     SetConsoleCursorInfo(hOut, &ci);
