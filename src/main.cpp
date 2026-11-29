@@ -6,6 +6,9 @@
 #include <vector>
 #include <string>
 #include <windows.h>
+#include <fstream>
+#include <algorithm>
+#include <iomanip>
 using namespace std;
 #define H 20
 #define W 15
@@ -483,6 +486,93 @@ void drawFrame(int mode, bool paused, int secLeft){
     shownValid = true;
 }
 
+// ===================== BANG XEP HANG =====================
+const char* LB_FILE = "leaderboard.txt";
+const int LB_MAX = 10;                       // so dong toi da cua bang xep hang
+const double WEEK_SEC = 7.0 * 24 * 3600;     // lam moi sau 7 ngay
+
+struct Entry { string name; int score; };
+vector<Entry> weekly;                        // bang xep hang tuan (giam dan)
+Entry allTime;                               // ky luc moi thoi dai (khong xoa khi sang tuan)
+time_t weekStart = 0;                        // thoi diem bat dau tuan hien tai
+string lastName = "";                        // ten nhap lan truoc
+
+// File: dong 1 = weekStart, dong 2 = ky luc moi thoi dai, cac dong sau = bang tuan ("diem ten")
+void saveLeaderboard(){
+    ofstream f(LB_FILE);
+    if (!f) return;
+    f << (long long)weekStart << "\n";
+    f << allTime.score << " " << (allTime.name.empty() ? "---" : allTime.name) << "\n";
+    for (size_t i = 0; i < weekly.size(); i++)
+        f << weekly[i].score << " " << weekly[i].name << "\n";
+}
+
+void loadLeaderboard(){
+    weekly.clear();
+    allTime.name = "---";
+    allTime.score = 0;
+    time_t now = time(0);
+    weekStart = now;
+
+    ifstream f(LB_FILE);
+    long long ws;
+    if (f && (f >> ws)){
+        weekStart = (time_t)ws;
+        f >> allTime.score >> allTime.name;
+        Entry e;
+        while (f >> e.score >> e.name) weekly.push_back(e);
+    }
+
+    // qua 7 ngay: xoa bang tuan, giu lai ky luc moi thoi dai
+    if (difftime(now, weekStart) >= WEEK_SEC){
+        weekly.clear();
+        weekStart = now;
+    }
+    saveLeaderboard();
+}
+
+// Bo khoang trang, doi khoang trang giua thanh '_', chi giu ky tu in duoc, toi da 12 ky tu
+string cleanName(const string& s){
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == string::npos) return "";
+    size_t b = s.find_last_not_of(" \t\r\n");
+    string r;
+    for (size_t i = a; i <= b && r.size() < 12; i++){
+        unsigned char ch = (unsigned char)s[i];
+        if (ch == ' ' || ch == '\t') r += '_';
+        else if (ch >= 33 && ch < 127) r += (char)ch;
+    }
+    return r;
+}
+
+// Them diem vao bang tuan (moi nguoi chi giu diem cao nhat).
+// Tra ve hang (1..LB_MAX) hoac 0 neu khong vao bang. newAll = true neu pha ky luc moi thoi dai.
+int addToLeaderboard(const string& name, int sc, bool& newAll){
+    newAll = false;
+    if (sc > allTime.score){ allTime.score = sc; allTime.name = name; newAll = true; }
+
+    bool found = false;
+    for (size_t i = 0; i < weekly.size(); i++)
+        if (weekly[i].name == name){
+            found = true;
+            if (sc > weekly[i].score) weekly[i].score = sc;
+            break;
+        }
+    if (!found){
+        Entry e; e.name = name; e.score = sc;
+        weekly.push_back(e);
+    }
+
+    stable_sort(weekly.begin(), weekly.end(),
+                [](const Entry& a, const Entry& b){ return a.score > b.score; });
+    if ((int)weekly.size() > LB_MAX) weekly.resize(LB_MAX);
+    saveLeaderboard();
+
+    for (size_t i = 0; i < weekly.size(); i++)
+        if (weekly[i].name == name) return (int)i + 1;
+    return 0;
+}
+
 // ===================== MENU =====================
 void setColor(WORD a){ SetConsoleTextAttribute(hOut, a); }
 // 1 = Classic, 2 = 2 nguoi, 0 = thoat
@@ -492,6 +582,7 @@ int menuMode(){
     setColor(15); cout << "Chon che do:\n\n";
     setColor(10); cout << "  1. Classic       (1 nguoi, choi lay diem)\n";
     setColor(11); cout << "  2. 2 nguoi choi  (cung thu tu block, toi da 5 phut)\n";
+    setColor(13); cout << "  3. Bang xep hang tuan\n";
     setColor(7);  cout << "  Q. Thoat\n\n";
     cout << "Classic : A/D di chuyen | W xoay | X tha cham | Space tha nhanh | P tam dung | Q ve menu\n";
     cout << "2 nguoi : P1 = A/D W X Space, Q dau hang\n";
@@ -501,6 +592,7 @@ int menuMode(){
         if (c == 0 || c == 224){ getch(); continue; }
         if (c == '1') return 1;
         if (c == '2') return 2;
+        if (c == '3') return 3;
         if (c == 'q' || c == 'Q') return 0;
     }
 }
@@ -522,6 +614,34 @@ int menuDifficulty(){
         if (c == 'q' || c == 'Q') return 0;
     }
 }
+
+void showLeaderboard(){
+    system("cls");
+    setColor(14); cout << "======== BANG XEP HANG TUAN (Classic) ========\n\n";
+    if (weekly.empty()){
+        setColor(7); cout << "  Chua co ai ghi diem trong tuan nay.\n";
+    }
+    for (size_t i = 0; i < weekly.size(); i++){
+        setColor(i == 0 ? 14 : (i == 1 ? 15 : (i == 2 ? 11 : 7)));
+        cout << "  " << setw(2) << (i + 1) << ". " << left << setw(14) << weekly[i].name
+             << right << setw(8) << weekly[i].score << "\n";
+    }
+    setColor(12);
+    cout << "\n  KY LUC MOI THOI DAI: ";
+    if (allTime.score > 0) cout << allTime.score << " (" << allTime.name << ")\n";
+    else cout << "chua co\n";
+
+    double remain = WEEK_SEC - difftime(time(0), weekStart);
+    if (remain < 0) remain = 0;
+    int hrs = (int)(remain / 3600);
+    setColor(7);
+    cout << "\n  Bang tuan lam moi sau: " << hrs / 24 << " ngay " << hrs % 24 << " gio\n";
+    cout << "  (ky luc moi thoi dai duoc giu lai)\n";
+    cout << "\n  Bam phim bat ky de quay lai...";
+    int c = getch();
+    if (c == 0 || c == 224) getch();
+}
+
 int gWinner = -1;         // -1 hoa, 0 = nguoi 1 thang, 1 = nguoi 2 thang
 string gReason;
 
@@ -650,18 +770,52 @@ bool runGame(int mode, int base){
     return true;
 }
 
+// Hoi ten va ghi diem vao bang xep hang (chi Classic)
+void recordScore(int sc){
+    if (sc <= 0) return;
+    setColor(15);
+    cout << "\n  Nhap ten de luu vao bang xep hang";
+    if (!lastName.empty()) cout << " (Enter = " << lastName << ", '-' = bo qua)";
+    else cout << " (Enter = bo qua)";
+    cout << ": ";
+    setColor(7);
+
+    CONSOLE_CURSOR_INFO ci;
+    ci.dwSize = 10; ci.bVisible = TRUE;
+    SetConsoleCursorInfo(hOut, &ci);             // hien con tro de nhap
+    while (kbhit()) getch();
+    string line;
+    getline(cin, line);
+    ci.dwSize = 1; ci.bVisible = FALSE;
+    SetConsoleCursorInfo(hOut, &ci);
+
+    if (line == "-") return;
+    string name = cleanName(line);
+    if (name.empty()) name = lastName;
+    if (name.empty()){ cout << "\n  (Khong luu diem)\n"; return; }
+    lastName = name;
+
+    bool newAll;
+    int rank = addToLeaderboard(name, sc, newAll);
+    setColor(10);
+    if (rank > 0) cout << "\n  Da luu! Xep hang tuan cua " << name << ": #" << rank << "\n";
+    else cout << "\n  Chua vao top " << LB_MAX << " cua tuan nay.\n";
+    if (newAll){ setColor(12); cout << "  KY LUC MOI THOI DAI!\n"; }
+    setColor(7);
+}
+
 // true = choi lai, false = ve menu
 bool resultScreen(int mode){
     system("cls");
-    setColor(14); cout << "============== KET QUA ==============\n\n";
+    setColor(14); cout << "============== TONG KET ==============\n\n";
     if (mode == 1){
         setColor(12); cout << "  GAME OVER\n\n";
         setColor(7);
         cout << "  Che do  : Classic (" << modeName << ")\n";
         cout << "  Diem    : " << pl[0].score << "\n";
-        cout << "  Level   : " << pl[0].level << "\n";
         cout << "  So hang : " << pl[0].lines << "\n";
-        cout << "  Ky luc  : " << highScore << "\n";
+        cout << "  Cap do  : " << pl[0].level << "\n";
+        recordScore(pl[0].score);
     } else {
         setColor(10);
         if (gWinner == 0)      cout << "  NGUOI CHOI 1 THANG!\n\n";
@@ -669,8 +823,13 @@ bool resultScreen(int mode){
         else                   cout << "  HOA!\n\n";
         setColor(7);
         cout << "  Ly do   : " << gReason << "\n\n";
-        cout << "  Nguoi 1 : Diem " << pl[0].score << " | Hang " << pl[0].lines << " | Level " << pl[0].level << "\n";
-        cout << "  Nguoi 2 : Diem " << pl[1].score << " | Hang " << pl[1].lines << " | Level " << pl[1].level << "\n";
+
+        const char* r0 = (gWinner == 0) ? "THANG" : (gWinner == 1 ? "THUA" : "HOA");
+        const char* r1 = (gWinner == 1) ? "THANG" : (gWinner == 0 ? "THUA" : "HOA");
+        cout << "  Nguoi 1 : " << r0 << " | Diem " << pl[0].score
+             << " | Hang " << pl[0].lines << " | Cap " << pl[0].level << "\n";
+        cout << "  Nguoi 2 : " << r1 << " | Diem " << pl[1].score
+             << " | Hang " << pl[1].lines << " | Cap " << pl[1].level << "\n";
     }
     setColor(15);
     cout << "\n  R. Choi lai      M. Ve menu\n";
@@ -687,6 +846,8 @@ int main()
 {
     srand(time(0));
     hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    loadLeaderboard();
+    highScore = weekly.empty() ? 0 : weekly[0].score;   // BEST = diem cao nhat tuan
     setTimerResolution(true);
     CONSOLE_CURSOR_INFO ci;
     ci.dwSize = 1;
@@ -696,6 +857,7 @@ int main()
     while (true){
         int mode = menuMode();
         if (mode == 0) break;
+        if (mode == 3){ showLeaderboard(); continue; }
         int base = menuDifficulty();
         if (base == 0) continue;                 // quay lai chon che do
 
