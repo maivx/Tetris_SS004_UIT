@@ -21,6 +21,8 @@ string modeName = "Thuong";
 
 HANDLE hOut;
 CHAR_INFO buf[SCR_H * SCR_W];
+CHAR_INFO shown[SCR_H * SCR_W];   // noi dung dang hien tren man hinh (de chi ve phan thay doi)
+bool shownValid = false;          // false = phai ve lai toan bo
 // ===================== LOP CHA =====================
 class Blocks {
 protected:
@@ -269,7 +271,7 @@ enum { A_LEFT, A_RIGHT, A_ROTATE, A_SOFT, A_HARD, A_QUIT, A_PAUSE, A_COUNT };
 
 int keyMap[2][A_COUNT] = {
     { 'A', 'D', 'W', 'X', VK_SPACE, 'Q', 'P' },                          // nguoi 1 / classic
-    { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_OEM_2, 0 }        // nguoi 2 (dung o buoc 5)
+    { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_OEM_2, 0 }        // nguoi 2
 };
 bool  keyDown[2][A_COUNT];
 DWORD keyNext[2][A_COUNT];
@@ -286,20 +288,64 @@ void resetKeys(){
         }
 }
 
-// true khi vua nhan phim, hoac dang giu va den nhip lap (neu repeat)
+const DWORD DAS_MS = 130;                    // giu phim: cho bao lau truoc khi bat dau lap
+const DWORD ARR_MS = 35;                     // giu phim: nhip lap muot, khong don buoc
+
 bool keyHit(int pi, int a, bool repeat, DWORD now){
-    bool pr = isPressed(keyMap[pi][a]);
-    if (!pr){ keyDown[pi][a] = false; return false; }
+    int vk = keyMap[pi][a];
+    if (vk == 0) return false;
+
+    bool pr = (GetAsyncKeyState(vk) & 0x8000) != 0;
+    if (!pr){
+        keyDown[pi][a] = false;
+        return false;
+    }
     if (!keyDown[pi][a]){
         keyDown[pi][a] = true;
-        keyNext[pi][a] = now + 170;          // do tre truoc khi lap
+        keyNext[pi][a] = now + DAS_MS;
         return true;
     }
-    if (repeat && now >= keyNext[pi][a]){
-        keyNext[pi][a] = now + 50;           // toc do lap
+    if (repeat && (int)(now - keyNext[pi][a]) >= 0){
+        keyNext[pi][a] = now + ARR_MS;
         return true;
     }
     return false;
+}
+
+// Bat do phan giai timer 1ms de Sleep chinh xac hon (khong can them thu vien)
+typedef UINT (WINAPI *TimePeriodFn)(UINT);
+void setTimerResolution(bool on){
+    static HMODULE wm = LoadLibraryA("winmm.dll");
+    if (!wm) return;
+    TimePeriodFn fn = (TimePeriodFn)GetProcAddress(wm, on ? "timeBeginPeriod" : "timeEndPeriod");
+    if (fn) fn(1);
+}
+
+// ===================== [RESIZE] XU LY DOI KICH THUOC CUA SO =====================
+// Xoa sach man hinh console (nhanh hon system("cls"), khong goi cmd)
+void clearScreen(){
+    CONSOLE_SCREEN_BUFFER_INFO csbi;
+    if (!GetConsoleScreenBufferInfo(hOut, &csbi)){ system("cls"); return; }
+    DWORD cells = (DWORD)csbi.dwSize.X * (DWORD)csbi.dwSize.Y, written;
+    COORD home; home.X = 0; home.Y = 0;
+    FillConsoleOutputCharacterA(hOut, ' ', cells, home, &written);
+    FillConsoleOutputAttribute(hOut, 7, cells, home, &written);
+    SetConsoleCursorPosition(hOut, home);
+}
+
+// true neu kich thuoc/vi tri cua so console khac lan goi truoc (lan dau chi ghi nho, tra ve false)
+bool consoleChanged(){
+    static SHORT last[6];
+    static bool have = false;
+    CONSOLE_SCREEN_BUFFER_INFO csbi;
+    if (!GetConsoleScreenBufferInfo(hOut, &csbi)) return false;
+    SHORT cur[6] = { csbi.dwSize.X, csbi.dwSize.Y,
+                     csbi.srWindow.Left, csbi.srWindow.Top,
+                     csbi.srWindow.Right, csbi.srWindow.Bottom };
+    bool changed = have && memcmp(last, cur, sizeof(cur)) != 0;
+    memcpy(last, cur, sizeof(cur));
+    have = true;
+    return changed;
 }
 
 // ===================== MAU SAC VA VE MAN HINH =====================
@@ -351,6 +397,34 @@ void drawBoard(Player& p, int ox){
         }
 }
 
+// Chi ghi hop bao nho nhat chua cac o thay doi trong cot [c0, c1), tu dong 0 den rows-1
+void flushRegion(int c0, int c1, int rows){
+    int minR = rows, maxR = -1, minC = c1, maxC = c0 - 1;
+    for (int r = 0; r < rows; r++)
+        for (int c = c0; c < c1; c++){
+            const CHAR_INFO& a = buf[r*SCR_W + c];
+            const CHAR_INFO& b = shown[r*SCR_W + c];
+            if (!shownValid || a.Char.AsciiChar != b.Char.AsciiChar || a.Attributes != b.Attributes){
+                if (r < minR) minR = r;
+                if (r > maxR) maxR = r;
+                if (c < minC) minC = c;
+                if (c > maxC) maxC = c;
+            }
+        }
+    if (maxR < 0) return;                        // khong co gi thay doi
+
+    COORD size; size.X = SCR_W; size.Y = SCR_H;
+    COORD from; from.X = (SHORT)minC; from.Y = (SHORT)minR;
+    SMALL_RECT rc;
+    rc.Left = (SHORT)minC; rc.Top = (SHORT)minR;
+    rc.Right = (SHORT)maxC; rc.Bottom = (SHORT)maxR;
+    WriteConsoleOutputA(hOut, buf, size, from, &rc);
+
+    for (int r = minR; r <= maxR; r++)           // nho lai nhung o da ghi
+        for (int c = minC; c <= maxC; c++)
+            shown[r*SCR_W + c] = buf[r*SCR_W + c];
+}
+
 void drawFrame(int mode, bool paused, int secLeft){
     for (int i = 0; i < SCR_H * SCR_W; i++){
         buf[i].Char.AsciiChar = ' ';
@@ -399,14 +473,14 @@ void drawFrame(int mode, bool paused, int secLeft){
         put(H + 1, 0, "P1: A/D di chuyen | W xoay | X tha cham | Space tha nhanh | Q dau hang", 7);
         put(H + 2, 0, "P2: Trai/Phai di chuyen | Len xoay | Xuong tha cham | Enter tha nhanh | / dau hang", 7);
     }
-
-    COORD size; size.X = SCR_W; size.Y = SCR_H;
-    COORD zero; zero.X = 0; zero.Y = 0;
-    SMALL_RECT region;
-    region.Left = 0; region.Top = 0;
-    region.Right = (SHORT)(usedW - 1);
-    region.Bottom = (SHORT)(usedH - 1);
-    WriteConsoleOutputA(hOut, buf, size, zero, &region);
+    if (mode == 1){
+        flushRegion(0, usedW, usedH);
+    } else {                                     // 2 nguoi: ban 1 | giua | ban 2
+        flushRegion(0, 30, usedH);
+        flushRegion(30, 54, usedH);
+        flushRegion(54, usedW, usedH);
+    }
+    shownValid = true;
 }
 
 // ===================== MENU =====================
@@ -466,49 +540,80 @@ bool runGame(int mode, int base){
     gWinner = -1;
     gReason = "";
     system("cls");
+    shownValid = false;                          // man hinh vua bi xoa: ve lai toan bo o khung dau
+    consoleChanged();                            // [RESIZE] ghi nho kich thuoc cua so luc bat dau
+    while (kbhit()) getch();                     // xoa phim con sot truoc khi vao game
 
     DWORD start = GetTickCount();
+    DWORD lastSizeCheck = start;                 // [RESIZE]
     bool paused = false, ended = false, toMenu = false, dirty = true;
     int shownSec = -1, secLeft = 0;
 
     while (!ended){
         DWORD now = GetTickCount();
-        while (kbhit()) getch();                 // bo phim trong bo dem console
 
-        for (int i = 0; i < n; i++){
-            Player& p = pl[i];
-            bool kl = keyHit(i, A_LEFT,   true,  now);
-            bool kr = keyHit(i, A_RIGHT,  true,  now);
-            bool ks = keyHit(i, A_SOFT,   true,  now);
-            bool kt = keyHit(i, A_ROTATE, false, now);
-            bool kh = keyHit(i, A_HARD,   false, now);
-            bool kq = keyHit(i, A_QUIT,   false, now);
-            bool kp = (mode == 1) ? keyHit(i, A_PAUSE, false, now) : false;   // chi Classic co tam dung
-
-            if (kq){
-                if (mode == 1) toMenu = true;
-                else {                           // dau hang: nguoi bam thua
-                    gWinner = 1 - i;
-                    gReason = string("Nguoi choi ") + (i == 0 ? "1" : "2") + " dau hang";
-                }
-                ended = true;
-                break;
-            }
-            if (kp){
-                paused = !paused;
-                if (!paused) p.lastDrop = now;
+        // [RESIZE] moi 0,1 giay kiem tra cua so; doi kich thuoc thi xoa sach va ve lai toan bo
+        if ((int)(now - lastSizeCheck) >= 100){
+            lastSizeCheck = now;
+            if (consoleChanged()){
+                clearScreen();
+                shownValid = false;
                 dirty = true;
             }
-            if (!paused && p.alive){
-                if (kl) p.left();
-                if (kr) p.right();
-                if (ks) p.soft();
-                if (kt) p.rot();
-                if (kh) p.hard(seq);
-                if (kl || kr || ks || kt || kh) dirty = true;
-            }
         }
-        if (ended) break;
+
+        if (mode == 1){
+            // Classic: doc phim tu hang doi console (muot, khong sot phim)
+            Player& p = pl[0];
+            while (kbhit() && !ended){
+                int c = getch();
+                if (c == 0 || c == 224){ getch(); continue; }   // mui ten: bo qua
+                if (c >= 'A' && c <= 'Z') c += 32;              // doi sang chu thuong
+                dirty = true;
+
+                if (c == 'q'){ toMenu = true; ended = true; break; }
+                if (c == 'p'){
+                    paused = !paused;
+                    if (!paused) p.lastDrop = now;
+                    continue;
+                }
+                if (paused) continue;
+
+                if (c == 'a') p.left();
+                if (c == 'd') p.right();
+                if (c == 'x') p.soft();
+                if (c == 'w') p.rot();
+                if (c == ' ') p.hard(seq);
+            }
+            if (ended) break;
+        } else {
+            // 2 nguoi: doc trang thai tung phim de hai nguoi bam cung luc
+            for (int i = 0; i < 2; i++){
+                Player& p = pl[i];
+                bool kl = keyHit(i, A_LEFT,   true,  now);
+                bool kr = keyHit(i, A_RIGHT,  true,  now);
+                bool ks = keyHit(i, A_SOFT,   true,  now);
+                bool kt = keyHit(i, A_ROTATE, false, now);
+                bool kh = keyHit(i, A_HARD,   false, now);
+                bool kq = keyHit(i, A_QUIT,   false, now);
+
+                if (kq){                         // dau hang: nguoi bam thua
+                    gWinner = 1 - i;
+                    gReason = string("Nguoi choi ") + (i == 0 ? "1" : "2") + " dau hang";
+                    ended = true;
+                    break;
+                }
+                if (p.alive){
+                    if (kl) p.left();
+                    if (kr) p.right();
+                    if (ks) p.soft();
+                    if (kt) p.rot();
+                    if (kh) p.hard(seq);
+                    if (kl || kr || ks || kt || kh) dirty = true;
+                }
+            }
+            if (ended) break;
+        }
 
         if (!paused)
             for (int i = 0; i < n; i++)
@@ -535,7 +640,7 @@ bool runGame(int mode, int base){
         }
 
         if (dirty){ drawFrame(mode, paused, secLeft); dirty = false; }
-        Sleep(10);
+        Sleep(2);
     }
 
     if (toMenu) return false;
@@ -582,6 +687,7 @@ int main()
 {
     srand(time(0));
     hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    setTimerResolution(true);
     CONSOLE_CURSOR_INFO ci;
     ci.dwSize = 1;
     ci.bVisible = FALSE;
@@ -602,5 +708,6 @@ int main()
     ci.bVisible = TRUE;
     SetConsoleCursorInfo(hOut, &ci);
     setColor(7);
+    setTimerResolution(false);
     return 0;
 }
