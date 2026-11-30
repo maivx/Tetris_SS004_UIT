@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <utility>
@@ -31,6 +32,52 @@ void writeLE16(std::ofstream& out, uint16_t val) {
 
 void writeLE32(std::ofstream& out, uint32_t val) {
     out.write(reinterpret_cast<const char*>(&val), sizeof(val));
+}
+
+// Doc file wav vao bo nho va nhan am luong (vol 0..1000). Chinh duoc PCM 16-bit va 8-bit.
+std::vector<char> loadWavScaled(const std::string& path, int vol) {
+    std::vector<char> w;
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return w;
+    w.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    if (w.size() < 44 || std::memcmp(w.data(), "RIFF", 4) != 0 || std::memcmp(w.data() + 8, "WAVE", 4) != 0)
+        return std::vector<char>();
+
+    if (vol < 0) vol = 0;
+    if (vol > 1000) vol = 1000;
+    double k = vol / 1000.0;
+    double gain = k * k;
+
+    uint16_t fmt = 0, bits = 0;
+    size_t pos = 12;
+    while (pos + 8 <= w.size()) {
+        uint32_t size;
+        std::memcpy(&size, w.data() + pos + 4, 4);
+        if (std::memcmp(w.data() + pos, "fmt ", 4) == 0 && pos + 24 <= w.size()) {
+            std::memcpy(&fmt, w.data() + pos + 8, 2);
+            std::memcpy(&bits, w.data() + pos + 22, 2);
+        } else if (std::memcmp(w.data() + pos, "data", 4) == 0) {
+            size_t begin = pos + 8;
+            size_t end = std::min(w.size(), begin + static_cast<size_t>(size));
+            bool pcm = (fmt == 1 || fmt == 0xFFFE);
+            if (pcm && bits == 16) {
+                for (size_t i = begin; i + 1 < end; i += 2) {
+                    int16_t s;
+                    std::memcpy(&s, w.data() + i, 2);
+                    s = static_cast<int16_t>(s * gain);
+                    std::memcpy(w.data() + i, &s, 2);
+                }
+            } else if (fmt == 1 && bits == 8) {
+                for (size_t i = begin; i < end; ++i) {
+                    int s = static_cast<unsigned char>(w[i]) - 128;
+                    w[i] = static_cast<char>(128 + static_cast<int>(s * gain));
+                }
+            }
+            return w;
+        }
+        pos += 8 + static_cast<size_t>(size) + (size & 1);
+    }
+    return w;
 }
 } // namespace
 
@@ -184,11 +231,53 @@ void SoundManager::applyBGMVolume() {
     }
 }
 
+void SoundManager::rebuildBGMData() {
+    std::string pathCopy;
+    {
+        std::lock_guard<std::mutex> lk(bgmMtx_);
+        pathCopy = bgmPath_;
+    }
+    if (pathCopy.empty()) {
+        std::error_code ec;
+        std::string defaultBgm = (fs::path(audioDir_) / "bgm.wav").string();
+        if (fs::exists(defaultBgm, ec)) {
+            pathCopy = defaultBgm;
+        }
+    }
+    bgmData_ = pathCopy.empty() ? std::vector<char>{} : loadWavScaled(pathCopy, bgmVolume_);
+}
+
+void SoundManager::rebuildSfxData() {
+    sfxData_.clear();
+    for (const auto& [sfx, path] : sfxPaths_) {
+        if (!path.empty()) {
+            sfxData_[sfx] = loadWavScaled(path, sfxVolume_);
+        }
+    }
+}
+
 void SoundManager::setBGMVolume(int volume0To1000) {
     if (volume0To1000 < 0) volume0To1000 = 0;
     if (volume0To1000 > 1000) volume0To1000 = 1000;
     bgmVolume_ = volume0To1000;
+    rebuildBGMData();
     applyBGMVolume();
+}
+
+void SoundManager::setSfxVolume(int volume0To1000) {
+    if (volume0To1000 < 0) volume0To1000 = 0;
+    if (volume0To1000 > 1000) volume0To1000 = 1000;
+    sfxVolume_ = volume0To1000;
+    rebuildSfxData();
+}
+
+void SoundManager::previewBGM() {
+    if (muted_ || bgmVolume_ <= 0) return;
+    if (bgmData_.empty()) {
+        rebuildBGMData();
+    }
+    if (bgmData_.empty()) return;
+    PlaySoundA(bgmData_.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
 bool SoundManager::playBGM(const std::string& filePath, bool loop) {
@@ -199,11 +288,16 @@ bool SoundManager::playBGM(const std::string& filePath, bool loop) {
         return false;
     }
 
+    bool changed;
     {
         std::lock_guard<std::mutex> lk(bgmMtx_);
+        changed = (bgmPath_ != filePath);
         bgmPath_ = filePath;
         bgmLoop_ = loop;
         lastBgmPlayMs_ = 0;
+    }
+    if (changed || bgmData_.empty()) {
+        rebuildBGMData();
     }
 
     bgmRunning_.store(true);
@@ -289,7 +383,7 @@ void SoundManager::resumeBGM() {
 }
 
 void SoundManager::playSFX(SoundEffect sfx) {
-    if (muted_) return;
+    if (muted_ || sfxVolume_ <= 0) return;
 
     auto it = sfxPaths_.find(sfx);
     if (it == sfxPaths_.end()) return;
