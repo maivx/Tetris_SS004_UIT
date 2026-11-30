@@ -149,9 +149,10 @@ public:
     int score, level, lines, baseSpeed, speed;
     bool alive;
     DWORD lastDrop;
+    int combo;                               // so lan xoa hang lien tiep (-1 = chua co)
 
     Player() : cur(NULL), x(0), y(0), seqIdx(0), score(0), level(1), lines(0),
-               baseSpeed(500), speed(500), alive(true), lastDrop(0) {}
+               baseSpeed(500), speed(500), alive(true), lastDrop(0), combo(-1) {}
     ~Player() { delete cur; }
     Player(const Player&) = delete;
     Player& operator=(const Player&) = delete;
@@ -165,7 +166,7 @@ public:
         for (int i = 0; i < H; i++)
             for (int j = 0; j < W; j++)
                 board[i][j] = (i == 0 || i == H-1 || j == 0 || j == W-1) ? '#' : ' ';
-        score = 0; level = 1; lines = 0;
+        score = 0; level = 1; lines = 0; combo = -1;
         baseSpeed = base;
         updateSpeed();
         seqIdx = 0;
@@ -247,7 +248,12 @@ public:
             for (int j = 0; j < 4; j++)
                 if (cur->at(i, j) != ' ')
                     board[y+i][x+j] = cur->at(i, j);
-        addScore(removeLine());
+        int cleared = removeLine();
+        if (cleared > 0){
+            combo++;
+            addScore(cleared);
+            if (combo > 0) score += 50 * combo * level;   // thuong chuoi xoa lien tiep
+        } else combo = -1;
         spawn(s);
         if (!canMove(0, 0)) alive = false;
     }
@@ -480,6 +486,7 @@ void drawFrame(int mode, bool paused, int secLeft){
         put(16, c, "Q       Ve menu", 7);
         put(1, c + 18, "NEXT", 15);
         drawNext(p, 2, c + 18);
+        if (p.combo > 0) put(17, c, "COMBO x" + to_string(p.combo), 12);
         if (paused) put(18, c, "== TAM DUNG ==", 15);
     } else {
         usedW = 84;
@@ -493,12 +500,12 @@ void drawFrame(int mode, bool paused, int secLeft){
         put(6, c, "DIEM : " + to_string(pl[0].score), 14);
         put(7, c, "LEVEL: " + to_string(pl[0].level), 11);
         put(8, c, "HANG : " + to_string(pl[0].lines), 10);
-
+        if (pl[0].combo > 0) put(9, c, "COMBO x" + to_string(pl[0].combo), 12);
         put(10, c, "NGUOI CHOI 2 >>", 13);
         put(11, c, "DIEM : " + to_string(pl[1].score), 14);
         put(12, c, "LEVEL: " + to_string(pl[1].level), 11);
         put(13, c, "HANG : " + to_string(pl[1].lines), 10);
-
+        if (pl[1].combo > 0) put(14, c, "COMBO x" + to_string(pl[1].combo), 12);
         put(15, c, "MODE : " + modeName, 13);
 
         put(5, c + 16, "NEXT", 15);
