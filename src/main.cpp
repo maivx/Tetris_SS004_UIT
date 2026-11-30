@@ -9,6 +9,7 @@
 #include <fstream>
 #include <algorithm>
 #include <iomanip>
+#include "SoundManager.h"
 using namespace std;
 #define H 20
 #define W 15
@@ -21,6 +22,8 @@ const DWORD MATCH_MS = 5 * 60 * 1000;      // tran 2 nguoi toi da 5 phut
 int baseSpeed = 500;         // toc do goc theo do kho (ms)
 int highScore = 0;
 string modeName = "Thuong";
+
+SoundManager sound;
 
 HANDLE hOut;
 CHAR_INFO buf[SCR_H * SCR_W];
@@ -951,6 +954,8 @@ bool runGame(int mode, int base){
     consoleChanged();                            // [RESIZE] ghi nho kich thuoc cua so luc bat dau
     while (kbhit()) getch();                     // xoa phim con sot truoc khi vao game
 
+    sound.playBGM("assets/audio/bgm.wav", true);
+
     DWORD start = GetTickCount();
     DWORD lastSizeCheck = start;                 // [RESIZE]
     bool paused = false, ended = false, toMenu = false, dirty = true;
@@ -981,16 +986,17 @@ bool runGame(int mode, int base){
                 if (k == keyMap[0][A_QUIT]){ toMenu = true; ended = true; break; }
                 if (k == keyMap[0][A_PAUSE]){
                     paused = !paused;
-                    if (!paused) p.lastDrop = now;
+                    if (paused) sound.pauseBGM();
+                    else { sound.resumeBGM(); p.lastDrop = now; }
                     continue;
                 }
                 if (paused) continue;
 
-                if (k == keyMap[0][A_LEFT])   p.left();
-                if (k == keyMap[0][A_RIGHT])  p.right();
-                if (k == keyMap[0][A_SOFT])   p.soft();
-                if (k == keyMap[0][A_ROTATE]) p.rot();
-                if (k == keyMap[0][A_HARD])   p.hard(seq);
+                if (k == keyMap[0][A_LEFT])   { p.left(); sound.playSFX(SoundEffect::Move); }
+                if (k == keyMap[0][A_RIGHT])  { p.right(); sound.playSFX(SoundEffect::Move); }
+                if (k == keyMap[0][A_SOFT])   { p.soft(); sound.playSFX(SoundEffect::SoftDrop); }
+                if (k == keyMap[0][A_ROTATE]) { p.rot(); sound.playSFX(SoundEffect::Rotate); }
+                if (k == keyMap[0][A_HARD])   { p.hard(seq); sound.playSFX(SoundEffect::HardDrop); }
             }
             if (ended) break;
         } else {
@@ -1011,20 +1017,27 @@ bool runGame(int mode, int base){
                     break;
                 }
                 if (p.alive){
-                    if (kl) p.left();
-                    if (kr) p.right();
-                    if (ks) p.soft();
-                    if (kt) p.rot();
-                    if (kh) p.hard(seq);
+                    if (kl) { p.left(); sound.playSFX(SoundEffect::Move); }
+                    if (kr) { p.right(); sound.playSFX(SoundEffect::Move); }
+                    if (ks) { p.soft(); sound.playSFX(SoundEffect::SoftDrop); }
+                    if (kt) { p.rot(); sound.playSFX(SoundEffect::Rotate); }
+                    if (kh) { p.hard(seq); sound.playSFX(SoundEffect::HardDrop); }
                     if (kl || kr || ks || kt || kh) dirty = true;
                 }
             }
             if (ended) break;
         }
 
-        if (!paused)
-            for (int i = 0; i < n; i++)
-                if (pl[i].tick(now, seq)) dirty = true;
+        if (!paused){
+            for (int i = 0; i < n; i++){
+                DWORD prevDrop = pl[i].lastDrop;
+                bool changed = pl[i].tick(now, seq);
+                if (pl[i].alive && pl[i].lastDrop != prevDrop){
+                    sound.playBGMTick();
+                }
+                if (changed) dirty = true;
+            }
+        }
 
         // kiem tra ket thuc
         if (mode == 1){
@@ -1050,13 +1063,15 @@ bool runGame(int mode, int base){
         Sleep(2);
     }
 
+    if (!toMenu) sound.playSFX(SoundEffect::GameOver);
+    sound.stopBGM();
+
     if (toMenu) return false;
     drawFrame(mode, false, secLeft);             // khung hinh cuoi
     Sleep(1500);
     while (kbhit()) getch();
     return true;
 }
-
 // Hoi ten va ghi diem vao bang xep hang (chi Classic)
 void recordScore(int sc){
     if (sc <= 0) return;
@@ -1135,6 +1150,11 @@ int main()
     hOut = GetStdHandle(STD_OUTPUT_HANDLE);
     loadSettings();
     loadLeaderboard();
+
+   
+    sound.init("assets/audio");
+    sound.setBGMVolume(cfg.musicVol * 100);
+
     highScore = weekly.empty() ? 0 : weekly[0].score;   // BEST = diem cao nhat tuan
     setTimerResolution(true);
     CONSOLE_CURSOR_INFO ci;
@@ -1151,11 +1171,15 @@ int main()
         if (base == 0) continue;                 // quay lai chon che do
 
         while (true){
+            if (!sound.playBGM("assets/audio/bgm.wav", true)){
+                cerr << "[Audio] Khong mo duoc bgm.wav\n";
+            }
             if (!runGame(mode, base)) break;     // Q: ve menu
             if (!resultScreen(mode)) break;      // M: ve menu, R: choi lai
         }
     }
 
+    sound.stopBGM();
     ci.bVisible = TRUE;
     SetConsoleCursorInfo(hOut, &ci);
     setColor(7);
