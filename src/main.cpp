@@ -410,6 +410,33 @@ const char* themeName(int t){
     return t == 1 ? "Dac (khong vien)" : (t == 2 ? "( ) tron" : "[ ] vuong, vien den");
 }
 
+// ten phim de hien thi
+string keyName(int vk){
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return string(1, (char)vk);
+    switch (vk){
+        case VK_SPACE:  return "Space";
+        case VK_RETURN: return "Enter";
+        case VK_LEFT:   return "Trai";
+        case VK_RIGHT:  return "Phai";
+        case VK_UP:     return "Len";
+        case VK_DOWN:   return "Xuong";
+        case VK_OEM_2:  return "/";
+    }
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) return "Num" + to_string(vk - VK_NUMPAD0);
+    return "Phim" + to_string(vk);
+}
+
+// dong huong dan phim cua mot nguoi
+string keyHelp(int pi, bool classic){
+    string s = keyName(keyMap[pi][A_LEFT]) + "/" + keyName(keyMap[pi][A_RIGHT]) + " di chuyen | "
+             + keyName(keyMap[pi][A_ROTATE]) + " xoay | "
+             + keyName(keyMap[pi][A_SOFT]) + " tha cham | "
+             + keyName(keyMap[pi][A_HARD]) + " tha nhanh | ";
+    if (classic) s += keyName(keyMap[pi][A_PAUSE]) + " tam dung | " + keyName(keyMap[pi][A_QUIT]) + " ve menu";
+    else         s += keyName(keyMap[pi][A_QUIT]) + " dau hang";
+    return s;
+}
+
 // ===================== [RESIZE] XU LY DOI KICH THUOC CUA SO =====================
 // Xoa sach man hinh console (nhanh hon system("cls"), khong goi cmd)
 void clearScreen(){
@@ -562,12 +589,12 @@ void drawFrame(int mode, bool paused, int secLeft){
         put(5, c, "LINES: " + to_string(p.lines), 10);
         put(7, c, "MODE : " + modeName, 13);
         put(9, c, "BEST : " + to_string(highScore), 12);
-        put(11, c, "A / D   Di chuyen", 7);
-        put(12, c, "W       Xoay", 7);
-        put(13, c, "X       Tha cham", 7);
-        put(14, c, "Space   Tha nhanh", 7);
-        put(15, c, "P       Tam dung", 7);
-        put(16, c, "Q       Ve menu", 7);
+        put(11, c, keyName(keyMap[0][A_LEFT]) + "/" + keyName(keyMap[0][A_RIGHT]) + "  Di chuyen", 7);
+        put(12, c, keyName(keyMap[0][A_ROTATE]) + "  Xoay", 7);
+        put(13, c, keyName(keyMap[0][A_SOFT]) + "  Tha cham", 7);
+        put(14, c, keyName(keyMap[0][A_HARD]) + "  Tha nhanh", 7);
+        put(15, c, keyName(keyMap[0][A_PAUSE]) + "  Tam dung", 7);
+        put(16, c, keyName(keyMap[0][A_QUIT]) + "  Ve menu", 7);
         put(1, c + 18, "NEXT", 15);
         drawNext(p, 2, c + 18);
         if (p.combo > 0) put(17, c, "COMBO x" + to_string(p.combo), 12);
@@ -596,8 +623,8 @@ void drawFrame(int mode, bool paused, int secLeft){
         drawNext(pl[0], 6, c + 13);
         put(10, c + 16, "NEXT", 15);
         drawNext(pl[1], 11, c + 13);
-        put(H + 1, 0, "P1: A/D di chuyen | W xoay | X tha cham | Space tha nhanh | Q dau hang", 7);
-        put(H + 2, 0, "P2: Trai/Phai di chuyen | Len xoay | Xuong tha cham | Enter tha nhanh | / dau hang", 7);
+        put(H + 1, 0, "P1: " + keyHelp(0, false), 7);
+        put(H + 2, 0, "P2: " + keyHelp(1, false), 7);
     }
     if (mode == 1){
         flushRegion(0, usedW, usedH);
@@ -706,11 +733,11 @@ int menuMode(){
     setColor(10); cout << "  1. Classic       (1 nguoi, choi lay diem)\n";
     setColor(11); cout << "  2. 2 nguoi choi  (cung thu tu block, toi da 5 phut)\n";
     setColor(13); cout << "  3. Bang xep hang tuan\n";
-    setColor(11); cout << "  4. Cai dat\n";
+    setColor(12); cout << "  4. Cai dat\n";
     setColor(7);  cout << "  Q. Thoat\n\n";
-    cout << "Classic : A/D di chuyen | W xoay | X tha cham | Space tha nhanh | P tam dung | Q ve menu\n";
-    cout << "2 nguoi : P1 = A/D W X Space, Q dau hang\n";
-    cout << "          P2 = phim mui ten, Enter tha nhanh, / dau hang\n";
+    cout << "Classic : " << keyHelp(0, true) << "\n";
+    cout << "2 nguoi : P1 = " << keyHelp(0, false) << "\n";
+    cout << "          P2 = " << keyHelp(1, false) << "\n";
     while (true){
         int c = getch();
         if (c == 0 || c == 224){ getch(); continue; }
@@ -787,10 +814,77 @@ int readMenuKey(){
     return c;
 }
 
-void keyConfigMenu(){                            // tam thoi, se thay o buoc 3b
-    system("cls");
-    cout << "Chua co. Bam phim bat ky...";
-    getch();
+const char* actionName[A_COUNT] = { "Sang trai", "Sang phai", "Xoay", "Tha cham",
+                                    "Tha nhanh", "Thoat / Dau hang", "Tam dung" };
+
+// Nguoi 1 / Classic doc phim bang getch nen chi nhan chu cai, so, Space, Enter
+bool okForClassic(int vk){
+    return (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') || vk == VK_SPACE || vk == VK_RETURN;
+}
+
+// doc 1 phim, doi ra ma VK. Tra ve -1 = huy (Esc), 0 = khong nhan ra
+int readVk(){
+    int c = getch();
+    if (c == 0 || c == 224){
+        int c2 = getch();
+        if (c2 == 72) return VK_UP;
+        if (c2 == 80) return VK_DOWN;
+        if (c2 == 75) return VK_LEFT;
+        if (c2 == 77) return VK_RIGHT;
+        return 0;
+    }
+    if (c == 27) return -1;
+    if (c == 13) return VK_RETURN;
+    if (c == ' ') return VK_SPACE;
+    SHORT r = VkKeyScanA((char)c);
+    if (r == -1) return 0;
+    return r & 0xFF;
+}
+
+void keyConfigMenu(){
+    const int TOTAL = A_COUNT + (A_COUNT - 1);   // 7 hanh dong nguoi 1 + 6 hanh dong nguoi 2 (khong co tam dung)
+    int sel = 0;
+    string msg = "";
+    while (true){
+        system("cls");
+        setColor(14); cout << "======== DOI PHIM DIEU KHIEN ========\n\n";
+        for (int idx = 0; idx < TOTAL; idx++){
+            int pi = (idx < A_COUNT) ? 0 : 1;
+            int a  = (idx < A_COUNT) ? idx : idx - A_COUNT;
+            if (idx == 0){ setColor(11); cout << "  NGUOI 1 / CLASSIC\n"; }
+            if (idx == A_COUNT){ setColor(13); cout << "\n  NGUOI 2 (chi che do 2 nguoi)\n"; }
+            setColor(idx == sel ? 15 : 7);
+            cout << (idx == sel ? "    > " : "      ") << left << setw(20) << actionName[a]
+                 << right << keyName(keyMap[pi][a]) << "\n";
+        }
+        setColor(7);
+        cout << "\n  W/S: chon     Enter: doi phim     Q: quay lai\n";
+        if (!msg.empty()){ setColor(12); cout << "  " << msg << "\n"; setColor(7); msg = ""; }
+
+        int c = readMenuKey();
+        if (c == 'q' || c == 27) break;
+        if (c == 'w') sel = (sel + TOTAL - 1) % TOTAL;
+        else if (c == 's') sel = (sel + 1) % TOTAL;
+        else if (c == 13 || c == ' '){
+            int pi = (sel < A_COUNT) ? 0 : 1;
+            int a  = (sel < A_COUNT) ? sel : sel - A_COUNT;
+            cout << "\n  Bam phim moi cho '" << actionName[a] << "' (Esc = huy): ";
+            int vk = readVk();
+            if (vk == -1) continue;
+            if (vk == 0){ msg = "Khong nhan ra phim nay."; continue; }
+            if (pi == 0 && !okForClassic(vk)){ msg = "Nguoi 1 / Classic chi dung chu cai, so, Space hoac Enter."; continue; }
+
+            bool dup = false;                    // khong cho trung voi hanh dong khac
+            for (int i = 0; i < 2; i++)
+                for (int b = 0; b < A_COUNT; b++){
+                    if (i == 1 && b == A_PAUSE) continue;
+                    if (i == pi && b == a) continue;
+                    if (keyMap[i][b] == vk) dup = true;
+                }
+            if (dup){ msg = "Phim nay dang dung cho hanh dong khac."; continue; }
+            keyMap[pi][a] = vk;
+        }
+    }
 }
 
 void settingsMenu(){
@@ -881,22 +975,22 @@ bool runGame(int mode, int base){
             while (kbhit() && !ended){
                 int c = getch();
                 if (c == 0 || c == 224){ getch(); continue; }   // mui ten: bo qua
-                if (c >= 'A' && c <= 'Z') c += 32;              // doi sang chu thuong
+                int k = (c >= 'a' && c <= 'z') ? c - 32 : c;    // doi sang chu hoa de so voi keyMap
                 dirty = true;
 
-                if (c == 'q'){ toMenu = true; ended = true; break; }
-                if (c == 'p'){
+                if (k == keyMap[0][A_QUIT]){ toMenu = true; ended = true; break; }
+                if (k == keyMap[0][A_PAUSE]){
                     paused = !paused;
                     if (!paused) p.lastDrop = now;
                     continue;
                 }
                 if (paused) continue;
 
-                if (c == 'a') p.left();
-                if (c == 'd') p.right();
-                if (c == 'x') p.soft();
-                if (c == 'w') p.rot();
-                if (c == ' ') p.hard(seq);
+                if (k == keyMap[0][A_LEFT])   p.left();
+                if (k == keyMap[0][A_RIGHT])  p.right();
+                if (k == keyMap[0][A_SOFT])   p.soft();
+                if (k == keyMap[0][A_ROTATE]) p.rot();
+                if (k == keyMap[0][A_HARD])   p.hard(seq);
             }
             if (ended) break;
         } else {
