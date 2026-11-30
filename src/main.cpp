@@ -26,6 +26,7 @@ HANDLE hOut;
 CHAR_INFO buf[SCR_H * SCR_W];
 CHAR_INFO shown[SCR_H * SCR_W];   // noi dung dang hien tren man hinh (de chi ve phan thay doi)
 bool shownValid = false;          // false = phai ve lai toan bo
+bool ghostOn = true;              // bat/tat bong mo vi tri dat
 // ===================== LOP CHA =====================
 class Blocks {
 protected:
@@ -194,7 +195,12 @@ public:
     }
 
     bool canMove(int dx, int dy) const { return fits(*cur, x + dx, y + dy); }
-
+    // dong y ma khoi se cham khi tha thang xuong
+    int ghostY() const {
+        int gy = y;
+        while (fits(*cur, x, gy + 1)) gy++;
+        return gy;
+    }
     void tryRotate(){
         int kicks[5] = {0, 1, -1, 2, -2};
         for (int k = 0; k < 5; k++){
@@ -392,17 +398,26 @@ string two(int v){ return string(v < 10 ? "0" : "") + to_string(v); }
 void drawBoard(Player& p, int ox){
     char t[H][W];
     memcpy(t, p.board, sizeof(t));
-    if (p.alive && p.cur)
-        for (int i = 0; i < 4; i++)
+    if (p.alive && p.cur){
+        int gy = p.ghostY();
+        if (ghostOn && gy != p.y)                        // bong mo: danh dau bang chu thuong
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < 4; j++)
+                    if (p.cur->at(i, j) != ' ')
+                        t[gy + i][p.x + j] = (char)(p.cur->at(i, j) + 32);
+        for (int i = 0; i < 4; i++)                      // khoi that ve de len bong
             for (int j = 0; j < 4; j++)
                 if (p.cur->at(i, j) != ' ')
                     t[p.y + i][p.x + j] = p.cur->at(i, j);
+    }
 
     for (int i = 0; i < H; i++)
         for (int j = 0; j < W; j++){
             char ch = t[i][j];
             if (ch == ' ') continue;
-            WORD attr = colorOf(ch) << 4;            // nen mau, chu den
+            bool ghost = (ch >= 'a' && ch <= 'z');
+            // bong mo: chi ve vien mau tren nen den; khoi that: nen mau, chu den
+            WORD attr = ghost ? colorOf((char)(ch - 32)) : (WORD)(colorOf(ch) << 4);
             int idx = i*SCR_W + ox + j*2;
             buf[idx].Char.AsciiChar     = '[';
             buf[idx].Attributes         = attr;
@@ -410,7 +425,6 @@ void drawBoard(Player& p, int ox){
             buf[idx + 1].Attributes     = attr;
         }
 }
-
 // Chi ghi hop bao nho nhat chua cac o thay doi trong cot [c0, c1), tu dong 0 den rows-1
 void flushRegion(int c0, int c1, int rows){
     int minR = rows, maxR = -1, minC = c1, maxC = c0 - 1;
