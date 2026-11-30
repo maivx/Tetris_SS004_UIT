@@ -7,10 +7,12 @@
 #include <mmsystem.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -36,6 +38,63 @@ SoundManager::SoundManager() = default;
 
 SoundManager::~SoundManager() {
     stopBGM();
+    std::lock_guard<std::mutex> lk(bgmMtx_);
+    wavCache_.clear();
+}
+
+const SoundManager::WavBuffer* SoundManager::getCachedWav(const std::string& path) {
+    if (path.empty()) return nullptr;
+
+    std::lock_guard<std::mutex> lk(bgmMtx_);
+
+    auto it = wavCache_.find(path);
+    if (it != wavCache_.end() && !it->second.empty()) {
+        return &it->second;
+    }
+
+    std::error_code ec;
+    if (!fs::exists(path, ec)) return nullptr;
+
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in.is_open()) return nullptr;
+
+    const auto size = in.tellg();
+    if (size <= 0) return nullptr;
+
+    WavBuffer buf(static_cast<size_t>(size));
+    in.seekg(0, std::ios::beg);
+    if (!in.read(reinterpret_cast<char*>(buf.data()), size)) {
+        return nullptr;
+    }
+
+    auto [insertedIt, _] = wavCache_.insert_or_assign(path, std::move(buf));
+    return &insertedIt->second;
+}
+
+uint64_t SoundManager::estimateWavDurationMs(const WavBuffer& buf) const {
+    if (buf.size() < 44) return 220;
+
+    uint32_t byteRate =
+        static_cast<uint32_t>(buf[28]) |
+        (static_cast<uint32_t>(buf[29]) << 8) |
+        (static_cast<uint32_t>(buf[30]) << 16) |
+        (static_cast<uint32_t>(buf[31]) << 24);
+
+    if (byteRate == 0) return 220;
+
+    uint32_t dataBytes = static_cast<uint32_t>(buf.size() - 44);
+    uint64_t ms = (static_cast<uint64_t>(dataBytes) * 1000ULL) / byteRate;
+    return ms > 20 ? ms : 220;
+}
+
+void SoundManager::playBufferAsync(const WavBuffer* buf, bool loop) const {
+    if (!buf || buf->empty()) return;
+
+    DWORD flags = SND_MEMORY | SND_ASYNC | SND_NODEFAULT;
+    if (loop) {
+        flags |= SND_LOOP;
+    }
+    PlaySoundA(reinterpret_cast<LPCSTR>(buf->data()), nullptr, flags);
 }
 
 void SoundManager::writeToneWav(const std::string& path, int freqHz, int durationMs, double amplitude) {
@@ -88,6 +147,7 @@ void SoundManager::ensureSampleWavsExist() {
         if (!fs::exists(fullPath, ec)) {
             writeToneWav(fullPath, freq, ms, amp);
         }
+        getCachedWav(fullPath);
         return fullPath;
     };
 
@@ -103,20 +163,24 @@ void SoundManager::ensureSampleWavsExist() {
     if (!fs::exists(bgmPath, ec)) {
         writeToneWav(bgmPath, 440, 220, 0.12);
     }
+    getCachedWav(bgmPath);
 }
 
 bool SoundManager::init(const std::string& audioDir) {
     audioDir_ = audioDir;
     ensureSampleWavsExist();
+    bgmLoaded_ = true;
     return true;
 }
 
 void SoundManager::applyBGMVolume() {
     if (muted_ || bgmVolume_ <= 0) {
-        bgmPaused_ = true;
+        bgmPaused_.store(true);
+        bgmPlaying_ = false;
         PlaySoundA(nullptr, nullptr, 0);
-    } else if (bgmRunning_) {
-        bgmPaused_ = false;
+    } else if (bgmRunning_.load()) {
+        bgmPaused_.store(false);
+        bgmPlaying_ = true;
     }
 }
 
@@ -130,8 +194,8 @@ void SoundManager::setBGMVolume(int volume0To1000) {
 bool SoundManager::playBGM(const std::string& filePath, bool loop) {
     stopBGM();
 
-    std::error_code ec;
-    if (!fs::exists(filePath, ec)) {
+    const WavBuffer* buf = getCachedWav(filePath);
+    if (!buf || buf->empty()) {
         return false;
     }
 
@@ -139,32 +203,65 @@ bool SoundManager::playBGM(const std::string& filePath, bool loop) {
         std::lock_guard<std::mutex> lk(bgmMtx_);
         bgmPath_ = filePath;
         bgmLoop_ = loop;
+        lastBgmPlayMs_ = 0;
     }
 
-    bgmRunning_ = true;
-    bgmPaused_ = (muted_ || bgmVolume_ <= 0);
-    bgmPlaying_ = !bgmPaused_;
+    bgmRunning_.store(true);
+    const bool shouldPause = (muted_ || bgmVolume_ <= 0);
+    bgmPaused_.store(shouldPause);
+    bgmPlaying_ = !shouldPause;
+
+    if (bgmPlaying_) {
+        playBGMTick();
+    }
     return true;
 }
 
 void SoundManager::playBGMTick() {
-    if (muted_ || bgmPaused_ || !bgmRunning_ || bgmVolume_ <= 0) return;
-    if (nowMs() < sfxUntilMs_.load()) return;
+    if (muted_ || bgmPaused_.load() || !bgmRunning_.load() || bgmVolume_ <= 0) return;
+
+    const uint64_t t = nowMs();
+    if (t < sfxUntilMs_.load()) return;
 
     std::string curPath;
+    bool curLoop = true;
+    uint64_t lastPlay = 0;
     {
         std::lock_guard<std::mutex> lk(bgmMtx_);
         curPath = bgmPath_;
+        curLoop = bgmLoop_;
+        lastPlay = lastBgmPlayMs_;
     }
-    if (curPath.empty()) return;
 
-    PlaySoundA(curPath.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+    const WavBuffer* buf = getCachedWav(curPath);
+    if (!buf || buf->empty()) return;
+
+    const uint64_t durationMs = estimateWavDurationMs(*buf);
+    if (lastPlay != 0 && (t - lastPlay) < durationMs) {
+        return;
+    }
+
+    if (!curLoop && lastPlay != 0) {
+        bgmPlaying_ = false;
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(bgmMtx_);
+        lastBgmPlayMs_ = t;
+    }
+    bgmPlaying_ = true;
+    playBufferAsync(buf, false);
 }
 
 void SoundManager::stopBGM() {
-    bgmRunning_ = false;
-    bgmPaused_ = false;
+    bgmRunning_.store(false);
+    bgmPaused_.store(false);
     bgmPlaying_ = false;
+    {
+        std::lock_guard<std::mutex> lk(bgmMtx_);
+        lastBgmPlayMs_ = 0;
+    }
     PlaySoundA(nullptr, nullptr, 0);
     if (bgmThread_.joinable()) {
         bgmThread_.join();
@@ -172,17 +269,22 @@ void SoundManager::stopBGM() {
 }
 
 void SoundManager::pauseBGM() {
-    if (bgmRunning_ && !bgmPaused_) {
-        bgmPaused_ = true;
+    if (bgmRunning_.load() && !bgmPaused_.load()) {
+        bgmPaused_.store(true);
         bgmPlaying_ = false;
         PlaySoundA(nullptr, nullptr, 0);
     }
 }
 
 void SoundManager::resumeBGM() {
-    if (bgmRunning_ && bgmPaused_ && !muted_ && bgmVolume_ > 0) {
-        bgmPaused_ = false;
+    if (bgmRunning_.load() && bgmPaused_.load() && !muted_ && bgmVolume_ > 0) {
+        bgmPaused_.store(false);
         bgmPlaying_ = true;
+        {
+            std::lock_guard<std::mutex> lk(bgmMtx_);
+            lastBgmPlayMs_ = 0;
+        }
+        playBGMTick();
     }
 }
 
@@ -192,23 +294,35 @@ void SoundManager::playSFX(SoundEffect sfx) {
     auto it = sfxPaths_.find(sfx);
     if (it == sfxPaths_.end()) return;
 
-    std::error_code ec;
-    if (!fs::exists(it->second, ec)) return;
+    const uint64_t t = nowMs();
+
+    if (sfx == SoundEffect::Move) {
+        if (t - lastMoveSfxMs_ < 45) return;
+        lastMoveSfxMs_ = t;
+    } else if (sfx == SoundEffect::Rotate) {
+        if (t - lastRotateSfxMs_ < 55) return;
+        lastRotateSfxMs_ = t;
+    } else if (sfx == SoundEffect::SoftDrop) {
+        if (t - lastSoftDropSfxMs_ < 45) return;
+        lastSoftDropSfxMs_ = t;
+    }
+
+    const WavBuffer* buf = getCachedWav(it->second);
+    if (!buf || buf->empty()) return;
 
     uint64_t duration = 120;
     switch (sfx) {
-        case SoundEffect::Move:        duration = 50;  break;
-        case SoundEffect::Rotate:      duration = 60;  break;
-        case SoundEffect::SoftDrop:    duration = 45;  break;
-        case SoundEffect::HardDrop:    duration = 90;  break;
-        case SoundEffect::LineClear:   duration = 130; break;
-        case SoundEffect::TetrisClear: duration = 200; break;
-        case SoundEffect::GameOver:    duration = 350; break;
+        case SoundEffect::Move:        duration = 40;  break;
+        case SoundEffect::Rotate:      duration = 50;  break;
+        case SoundEffect::SoftDrop:    duration = 35;  break;
+        case SoundEffect::HardDrop:    duration = 80;  break;
+        case SoundEffect::LineClear:   duration = 120; break;
+        case SoundEffect::TetrisClear: duration = 190; break;
+        case SoundEffect::GameOver:    duration = 320; break;
     }
 
-    sfxUntilMs_.store(nowMs() + duration);
-    PlaySoundA(nullptr, nullptr, 0);
-    PlaySoundA(it->second.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+    sfxUntilMs_.store(t + duration);
+    playBufferAsync(buf, false);
 }
 
 void SoundManager::setMuted(bool mute) {
