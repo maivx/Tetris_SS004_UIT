@@ -26,7 +26,6 @@ HANDLE hOut;
 CHAR_INFO buf[SCR_H * SCR_W];
 CHAR_INFO shown[SCR_H * SCR_W];   // noi dung dang hien tren man hinh (de chi ve phan thay doi)
 bool shownValid = false;          // false = phai ve lai toan bo
-bool ghostOn = true;              // bat/tat bong mo vi tri dat
 // ===================== LOP CHA =====================
 class Blocks {
 protected:
@@ -341,6 +340,76 @@ void setTimerResolution(bool on){
     if (fn) fn(1);
 }
 
+// ===================== CAI DAT =====================
+struct Settings {
+    int sfxVol;      // am luong hieu ung 0..10
+    int musicVol;    // am luong nhac nen 0..10
+    int theme;       // kieu o: 0 = "[ ]", 1 = o dac, 2 = "( )"
+    bool ghost;      // bong mo vi tri dat
+};
+Settings cfg = { 7, 5, 0, true };
+
+const int defaultKeys[2][A_COUNT] = {
+    { 'A', 'D', 'W', 'X', VK_SPACE, 'Q', 'P' },
+    { VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_OEM_2, 0 }
+};
+const char* SETTINGS_FILE = "settings.txt";
+
+void resetSettings(){
+    cfg.sfxVol = 7; cfg.musicVol = 5; cfg.theme = 0; cfg.ghost = true;
+    memcpy(keyMap, defaultKeys, sizeof(keyMap));
+}
+
+void saveSettings(){
+    ofstream f(SETTINGS_FILE);
+    if (!f) return;
+    f << cfg.sfxVol << " " << cfg.musicVol << " " << cfg.theme << " " << (cfg.ghost ? 1 : 0) << "\n";
+    for (int i = 0; i < 2; i++){
+        for (int a = 0; a < A_COUNT; a++) f << keyMap[i][a] << " ";
+        f << "\n";
+    }
+}
+
+// Doc cai dat; file hong hoac khong hop le thi dung mac dinh
+void loadSettings(){
+    resetSettings();
+    ifstream f(SETTINGS_FILE);
+    if (!f) return;
+    int s, m, t, g;
+    if (!(f >> s >> m >> t >> g)) return;
+    int k[2][A_COUNT];
+    for (int i = 0; i < 2; i++)
+        for (int a = 0; a < A_COUNT; a++)
+            if (!(f >> k[i][a])) return;
+    if (s < 0 || s > 10 || m < 0 || m > 10 || t < 0 || t > 2) return;
+
+    for (int i = 0; i < 2; i++)                  // phim phai hop le va khong trung nhau
+        for (int a = 0; a < A_COUNT; a++){
+            if (i == 1 && a == A_PAUSE){ k[i][a] = 0; continue; }
+            if (k[i][a] <= 0 || k[i][a] > 254) return;
+            for (int j = 0; j <= i; j++)
+                for (int b = 0; b < A_COUNT; b++){
+                    if (j == 1 && b == A_PAUSE) continue;
+                    if (j == i && b >= a) break;
+                    if (k[j][b] == k[i][a]) return;
+                }
+        }
+
+    cfg.sfxVol = s; cfg.musicVol = m; cfg.theme = t; cfg.ghost = (g != 0);
+    memcpy(keyMap, k, sizeof(k));
+}
+
+// ky tu 2 ben cua mot o theo kieu giao dien
+void cellChars(char& l, char& r){
+    if (cfg.theme == 1){ l = ' '; r = ' '; }
+    else if (cfg.theme == 2){ l = '('; r = ')'; }
+    else { l = '['; r = ']'; }
+}
+
+const char* themeName(int t){
+    return t == 1 ? "Dac (khong vien)" : (t == 2 ? "( ) tron" : "[ ] vuong, vien den");
+}
+
 // ===================== [RESIZE] XU LY DOI KICH THUOC CUA SO =====================
 // Xoa sach man hinh console (nhanh hon system("cls"), khong goi cmd)
 void clearScreen(){
@@ -400,7 +469,7 @@ void drawBoard(Player& p, int ox){
     memcpy(t, p.board, sizeof(t));
     if (p.alive && p.cur){
         int gy = p.ghostY();
-        if (ghostOn && gy != p.y)                        // bong mo: danh dau bang chu thuong
+            if (cfg.ghost && gy != p.y)                      // bong mo
             for (int i = 0; i < 4; i++)
                 for (int j = 0; j < 4; j++)
                     if (p.cur->at(i, j) != ' ')
@@ -410,7 +479,7 @@ void drawBoard(Player& p, int ox){
                 if (p.cur->at(i, j) != ' ')
                     t[p.y + i][p.x + j] = p.cur->at(i, j);
     }
-
+    char cl, cr; cellChars(cl, cr);
     for (int i = 0; i < H; i++)
         for (int j = 0; j < W; j++){
             char ch = t[i][j];
@@ -419,9 +488,9 @@ void drawBoard(Player& p, int ox){
             // bong mo: chi ve vien mau tren nen den; khoi that: nen mau, chu den
             WORD attr = ghost ? colorOf((char)(ch - 32)) : (WORD)(colorOf(ch) << 4);
             int idx = i*SCR_W + ox + j*2;
-            buf[idx].Char.AsciiChar     = '[';
+            buf[idx].Char.AsciiChar     = ghost ? '[' : cl;
             buf[idx].Attributes         = attr;
-            buf[idx + 1].Char.AsciiChar = ']';
+            buf[idx + 1].Char.AsciiChar = ghost ? ']' : cr;
             buf[idx + 1].Attributes     = attr;
         }
 }
@@ -457,10 +526,11 @@ void flushRegion(int c0, int c1, int rows){
 void drawCell(int r, int c, char ch){
     if (r < 0 || r >= SCR_H || c < 0 || c + 1 >= SCR_W) return;
     WORD attr = colorOf(ch) << 4;
+    char cl, cr; cellChars(cl, cr);
     int idx = r*SCR_W + c;
-    buf[idx].Char.AsciiChar     = '[';
+    buf[idx].Char.AsciiChar     = cl;
     buf[idx].Attributes         = attr;
-    buf[idx + 1].Char.AsciiChar = ']';
+    buf[idx + 1].Char.AsciiChar = cr;
     buf[idx + 1].Attributes     = attr;
 }
 
@@ -636,6 +706,7 @@ int menuMode(){
     setColor(10); cout << "  1. Classic       (1 nguoi, choi lay diem)\n";
     setColor(11); cout << "  2. 2 nguoi choi  (cung thu tu block, toi da 5 phut)\n";
     setColor(13); cout << "  3. Bang xep hang tuan\n";
+    setColor(11); cout << "  4. Cai dat\n";
     setColor(7);  cout << "  Q. Thoat\n\n";
     cout << "Classic : A/D di chuyen | W xoay | X tha cham | Space tha nhanh | P tam dung | Q ve menu\n";
     cout << "2 nguoi : P1 = A/D W X Space, Q dau hang\n";
@@ -646,6 +717,7 @@ int menuMode(){
         if (c == '1') return 1;
         if (c == '2') return 2;
         if (c == '3') return 3;
+        if (c == '4') return 4;
         if (c == 'q' || c == 'Q') return 0;
     }
 }
@@ -693,6 +765,74 @@ void showLeaderboard(){
     cout << "\n  Bam phim bat ky de quay lai...";
     int c = getch();
     if (c == 0 || c == 224) getch();
+}
+
+int clampInt(int v, int lo, int hi){ return v < lo ? lo : (v > hi ? hi : v); }
+
+// thanh hien thi muc 0..10, vi du [#####-----] 5
+string bar(int v){ return "[" + string(v, '#') + string(10 - v, '-') + "] " + to_string(v); }
+
+// doc 1 phim cho menu: mui ten doi thanh w/a/s/d, chu hoa doi thanh chu thuong
+int readMenuKey(){
+    int c = getch();
+    if (c == 0 || c == 224){
+        int c2 = getch();
+        if (c2 == 72) return 'w';
+        if (c2 == 80) return 's';
+        if (c2 == 75) return 'a';
+        if (c2 == 77) return 'd';
+        return 0;
+    }
+    if (c >= 'A' && c <= 'Z') c += 32;
+    return c;
+}
+
+void keyConfigMenu(){                            // tam thoi, se thay o buoc 3b
+    system("cls");
+    cout << "Chua co. Bam phim bat ky...";
+    getch();
+}
+
+void settingsMenu(){
+    const int N = 6;
+    int sel = 0;
+    while (true){
+        system("cls");
+        setColor(14); cout << "============ CAI DAT ============\n\n";
+        for (int i = 0; i < N; i++){
+            setColor(i == sel ? 15 : 7);
+            cout << (i == sel ? "  > " : "    ");
+            switch (i){
+                case 0: cout << "Am luong hieu ung  : " << bar(cfg.sfxVol); break;
+                case 1: cout << "Am luong nhac nen  : " << bar(cfg.musicVol); break;
+                case 2: cout << "Kieu o (giao dien) : " << themeName(cfg.theme); break;
+                case 3: cout << "Bong mo vi tri dat : " << (cfg.ghost ? "Bat" : "Tat"); break;
+                case 4: cout << "Doi phim dieu khien"; break;
+                default: cout << "Khoi phuc mac dinh"; break;
+            }
+            cout << "\n";
+        }
+        setColor(7);
+        cout << "\n  W/S hoac Len/Xuong: chon     A/D hoac Trai/Phai: doi gia tri\n";
+        cout << "  Enter: vao muc               Q: quay lai (tu dong luu)\n";
+
+        int c = readMenuKey();
+        if (c == 'q' || c == 27) break;
+        if (c == 'w') sel = (sel + N - 1) % N;
+        else if (c == 's') sel = (sel + 1) % N;
+        else if (c == 'a' || c == 'd'){
+            int d = (c == 'd') ? 1 : -1;
+            if (sel == 0)      cfg.sfxVol   = clampInt(cfg.sfxVol + d, 0, 10);
+            else if (sel == 1) cfg.musicVol = clampInt(cfg.musicVol + d, 0, 10);
+            else if (sel == 2) cfg.theme    = (cfg.theme + 3 + d) % 3;
+            else if (sel == 3) cfg.ghost    = !cfg.ghost;
+        } else if (c == 13 || c == ' '){
+            if (sel == 3) cfg.ghost = !cfg.ghost;
+            else if (sel == 4) keyConfigMenu();
+            else if (sel == 5) resetSettings();
+        }
+    }
+    saveSettings();
 }
 
 int gWinner = -1;         // -1 hoa, 0 = nguoi 1 thang, 1 = nguoi 2 thang
@@ -899,6 +1039,7 @@ int main()
 {
     srand(time(0));
     hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    loadSettings();
     loadLeaderboard();
     highScore = weekly.empty() ? 0 : weekly[0].score;   // BEST = diem cao nhat tuan
     setTimerResolution(true);
@@ -911,6 +1052,7 @@ int main()
         int mode = menuMode();
         if (mode == 0) break;
         if (mode == 3){ showLeaderboard(); continue; }
+        if (mode == 4){ settingsMenu(); continue; }
         int base = menuDifficulty();
         if (base == 0) continue;                 // quay lai chon che do
 
