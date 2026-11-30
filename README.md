@@ -24,23 +24,61 @@ Ra mắt năm 1984 bởi Alexey Pajitnov, **Tetris** là trò chơi giải đố
 ## 3. Cấu trúc thư mục
 ```text
 Tetris_SS004_UIT/
+├── assets/                         # Tài nguyên âm thanh / nhạc nền
 ├── docs/                           # Tài liệu báo cáo, slide, tài liệu tham khảo
-├── src/                            # Mã nguồn C++ của chương trình
+├── src/
+│   ├── main.cpp                    # Vòng lặp game, logic Tetris & giao diện console
+│   ├── SoundManager.h              # Khai báo lớp quản lý âm thanh / nhạc nền
+│   └── SoundManager.cpp            # Cài đặt phát âm thanh (Windows winmm)
 ├── code_giang_vien_cung_cap.cpp    # Mã nguồn khung ban đầu
 └── README.md                       # Tài liệu giới thiệu dự án
 ```
-
 ---
 
 ## 4. Hướng dẫn biên dịch, chạy & điều khiển
 
-### Biên dịch và chạy
-Mở terminal/PowerShell tại thư mục gốc dự án và chạy:
-```powershell
-g++ -std=c++17 src/*.cpp -o tetris.exe
-.\tetris.exe
-```
+### Biên dịch 
+Trong Terminal, đứng ở thư mục gốc của repo (thư mục chứa src và assets):
 
+```bash
+g++ -std=c++17 src/main.cpp src/SoundManager.cpp -o main.exe -lwinmm
+```
+- Không có dòng nào hiện ra nghĩa là thành công, sẽ có file main.exe ở thư mục gốc.
+- Nếu có lỗi:
+```
+ filesystem: No such file or directory hoặc undefined reference liên quan std::filesystem: GCC cũ, thử thêm -lstdc++fs vào cuối lệnh.
+ undefined reference to PlaySoundA: thiếu -lwinmm.
+ cannot open output file main.exe: Permission denied: game đang chạy, hãy đóng cửa sổ game rồi biên dịch lại.
+```
+### Chạy
+- Nên chạy trong cửa sổ cmd riêng, không chạy trong terminal của VS Code. Terminal của VS Code vẽ chậm hơn nên dễ bị khựng
+- Có thể tuỳ chọn: Tạo nút biên dịch và chạy nhanh:
+ Tạo file .vscode/tasks.json (trong thư mục gốc repo) với nội dung:
+```
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build Tetris",
+      "type": "shell",
+      "command": "g++",
+      "args": ["-std=c++17", "src/main.cpp", "src/SoundManager.cpp", "-o", "main.exe", "-lwinmm"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "Run Tetris",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": ["/c", "start", "Tetris Game", "/D", "${workspaceFolder}", "cmd", "/k", "main.exe"],
+      "problemMatcher": []
+    }
+  ]
+}
+```
+- Ctrl+Shift+B biên dịch.
+- Ctrl+Shift+P → Tasks: Run Task → Run Tetris mở game trong cửa sổ cmd riêng, đúng thư mục.
 ### Bảng phím điều khiển
 | Chức năng | Classic | 2 người (P1) | 2 người (P2) |
 | :--- | :---: | :---: | :---: |
