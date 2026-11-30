@@ -1,4 +1,4 @@
-﻿#include "SoundManager.h"
+#include "SoundManager.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -9,8 +9,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 
 namespace fs = std::filesystem;
 
@@ -29,6 +31,52 @@ void writeLE16(std::ofstream& out, uint16_t val) {
 
 void writeLE32(std::ofstream& out, uint32_t val) {
     out.write(reinterpret_cast<const char*>(&val), sizeof(val));
+}
+
+// MOI: doc file wav vao bo nho va nhan am luong (vol 0..1000). Chinh duoc PCM 16-bit va 8-bit.
+std::vector<char> loadWavScaled(const std::string& path, int vol) {
+    std::vector<char> w;
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return w;
+    w.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    if (w.size() < 44 || std::memcmp(w.data(), "RIFF", 4) != 0 || std::memcmp(w.data() + 8, "WAVE", 4) != 0)
+        return std::vector<char>();
+
+    if (vol < 0) vol = 0;
+    if (vol > 1000) vol = 1000;
+    double k = vol / 1000.0;
+    double gain = k * k;                         // binh phuong cho cam giac to/nho tu nhien hon
+
+    uint16_t fmt = 0, bits = 0;
+    size_t pos = 12;
+    while (pos + 8 <= w.size()) {
+        uint32_t size;
+        std::memcpy(&size, w.data() + pos + 4, 4);
+        if (std::memcmp(w.data() + pos, "fmt ", 4) == 0 && pos + 24 <= w.size()) {
+            std::memcpy(&fmt, w.data() + pos + 8, 2);
+            std::memcpy(&bits, w.data() + pos + 22, 2);
+        } else if (std::memcmp(w.data() + pos, "data", 4) == 0) {
+            size_t begin = pos + 8;
+            size_t end = std::min(w.size(), begin + static_cast<size_t>(size));
+            bool pcm = (fmt == 1 || fmt == 0xFFFE);
+            if (pcm && bits == 16) {
+                for (size_t i = begin; i + 1 < end; i += 2) {
+                    int16_t s;
+                    std::memcpy(&s, w.data() + i, 2);
+                    s = static_cast<int16_t>(s * gain);
+                    std::memcpy(w.data() + i, &s, 2);
+                }
+            } else if (fmt == 1 && bits == 8) {
+                for (size_t i = begin; i < end; ++i) {
+                    int s = static_cast<unsigned char>(w[i]) - 128;
+                    w[i] = static_cast<char>(128 + static_cast<int>(s * gain));
+                }
+            }
+            return w;                            // dinh dang khac: giu nguyen (khong chinh duoc am luong)
+        }
+        pos += 8 + static_cast<size_t>(size) + (size & 1);
+    }
+    return w;
 }
 } // namespace
 
@@ -105,9 +153,34 @@ void SoundManager::ensureSampleWavsExist() {
     }
 }
 
+// MOI: nap lai du lieu hieu ung theo am luong hien tai
+void SoundManager::rebuildSfxData() {
+    PlaySoundA(nullptr, nullptr, 0);             // dung am dang phat truoc khi doi bo nho
+    sfxData_.clear();
+    for (const auto& kv : sfxPaths_)
+        sfxData_[kv.first] = loadWavScaled(kv.second, sfxVolume_);
+}
+
+// MOI: nap lai du lieu nhac nen theo am luong hien tai
+void SoundManager::rebuildBGMData() {
+    PlaySoundA(nullptr, nullptr, 0);
+    std::string p;
+    {
+        std::lock_guard<std::mutex> lk(bgmMtx_);
+        p = bgmPath_;
+    }
+    bgmData_ = p.empty() ? std::vector<char>() : loadWavScaled(p, bgmVolume_);
+}
+
 bool SoundManager::init(const std::string& audioDir) {
     audioDir_ = audioDir;
     ensureSampleWavsExist();
+    {
+        std::lock_guard<std::mutex> lk(bgmMtx_);
+        bgmPath_ = (fs::path(audioDir_) / "bgm.wav").string();   // MOI: de nghe thu duoc truoc khi vao van
+    }
+    rebuildSfxData();
+    rebuildBGMData();
     return true;
 }
 
@@ -124,7 +197,22 @@ void SoundManager::setBGMVolume(int volume0To1000) {
     if (volume0To1000 < 0) volume0To1000 = 0;
     if (volume0To1000 > 1000) volume0To1000 = 1000;
     bgmVolume_ = volume0To1000;
+    rebuildBGMData();                            // MOI: nhan lai du lieu nhac theo am luong moi
     applyBGMVolume();
+}
+
+// MOI
+void SoundManager::setSfxVolume(int volume0To1000) {
+    if (volume0To1000 < 0) volume0To1000 = 0;
+    if (volume0To1000 > 1000) volume0To1000 = 1000;
+    sfxVolume_ = volume0To1000;
+    rebuildSfxData();
+}
+
+// MOI: phat thu mot tieng nhac nen (menu Cai dat dung khi chinh am luong)
+void SoundManager::previewBGM() {
+    if (muted_ || bgmVolume_ <= 0 || bgmData_.empty()) return;
+    PlaySoundA(bgmData_.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
 bool SoundManager::playBGM(const std::string& filePath, bool loop) {
@@ -135,11 +223,14 @@ bool SoundManager::playBGM(const std::string& filePath, bool loop) {
         return false;
     }
 
+    bool changed;
     {
         std::lock_guard<std::mutex> lk(bgmMtx_);
+        changed = (bgmPath_ != filePath);
         bgmPath_ = filePath;
         bgmLoop_ = loop;
     }
+    if (changed || bgmData_.empty()) rebuildBGMData();   // MOI: chi doc lai file khi doi duong dan
 
     bgmRunning_ = true;
     bgmPaused_ = (muted_ || bgmVolume_ <= 0);
@@ -150,15 +241,10 @@ bool SoundManager::playBGM(const std::string& filePath, bool loop) {
 void SoundManager::playBGMTick() {
     if (muted_ || bgmPaused_ || !bgmRunning_ || bgmVolume_ <= 0) return;
     if (nowMs() < sfxUntilMs_.load()) return;
+    if (bgmData_.empty()) return;
 
-    std::string curPath;
-    {
-        std::lock_guard<std::mutex> lk(bgmMtx_);
-        curPath = bgmPath_;
-    }
-    if (curPath.empty()) return;
-
-    PlaySoundA(curPath.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+    // MOI: phat tu bo nho (da nhan am luong) thay vi phat truc tiep tu file
+    PlaySoundA(bgmData_.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
 void SoundManager::stopBGM() {
@@ -187,13 +273,10 @@ void SoundManager::resumeBGM() {
 }
 
 void SoundManager::playSFX(SoundEffect sfx) {
-    if (muted_) return;
+    if (muted_ || sfxVolume_ <= 0) return;       // MOI: am luong 0 thi khong phat
 
-    auto it = sfxPaths_.find(sfx);
-    if (it == sfxPaths_.end()) return;
-
-    std::error_code ec;
-    if (!fs::exists(it->second, ec)) return;
+    auto it = sfxData_.find(sfx);
+    if (it == sfxData_.end() || it->second.empty()) return;
 
     uint64_t duration = 120;
     switch (sfx) {
@@ -208,7 +291,7 @@ void SoundManager::playSFX(SoundEffect sfx) {
 
     sfxUntilMs_.store(nowMs() + duration);
     PlaySoundA(nullptr, nullptr, 0);
-    PlaySoundA(it->second.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+    PlaySoundA(it->second.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);   // MOI: phat tu bo nho
 }
 
 void SoundManager::setMuted(bool mute) {

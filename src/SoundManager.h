@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <atomic>
 #include <chrono>
@@ -7,6 +7,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 enum class SoundEffect {
     Move,
@@ -38,6 +39,8 @@ public:
     void toggleMute();
 
     void setBGMVolume(int volume0To1000);
+    void setSfxVolume(int volume0To1000);   // MOI: am luong hieu ung
+    void previewBGM();                      // MOI: nghe thu nhac nen (dung trong menu Cai dat)
 
 private:
     std::string audioDir_;
@@ -46,6 +49,7 @@ private:
     bool bgmPlaying_ = false;
     bool muted_ = false;
     int bgmVolume_ = 350;
+    int sfxVolume_ = 700;                   // MOI
 
     std::atomic<bool> bgmRunning_{false};
     std::atomic<bool> bgmPaused_{false};
@@ -56,8 +60,12 @@ private:
     std::thread bgmThread_;
 
     std::unordered_map<SoundEffect, std::string> sfxPaths_;
+    std::vector<char> bgmData_;                                    // MOI: bgm.wav da nhan am luong
+    std::unordered_map<SoundEffect, std::vector<char>> sfxData_;   // MOI: hieu ung da nhan am luong
 
     void ensureSampleWavsExist();
     void writeToneWav(const std::string& path, int freqHz, int durationMs, double amplitude = 0.25);
     void applyBGMVolume();
+    void rebuildSfxData();                  // MOI
+    void rebuildBGMData();                  // MOI
 };

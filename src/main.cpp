@@ -799,6 +799,12 @@ void showLeaderboard(){
 
 int clampInt(int v, int lo, int hi){ return v < lo ? lo : (v > hi ? hi : v); }
 
+// ap am luong da luu vao SoundManager (thang 0..10 -> 0..1000)
+void applyAudioSettings(){
+    sound.setSfxVolume(cfg.sfxVol * 100);
+    sound.setBGMVolume(cfg.musicVol * 100);
+}
+
 // thanh hien thi muc 0..10, vi du [#####-----] 5
 string bar(int v){ return "[" + string(v, '#') + string(10 - v, '-') + "] " + to_string(v); }
 
@@ -919,14 +925,22 @@ void settingsMenu(){
         else if (c == 's') sel = (sel + 1) % N;
         else if (c == 'a' || c == 'd'){
             int d = (c == 'd') ? 1 : -1;
-            if (sel == 0)      cfg.sfxVol   = clampInt(cfg.sfxVol + d, 0, 10);
-            else if (sel == 1) cfg.musicVol = clampInt(cfg.musicVol + d, 0, 10);
+            if (sel == 0){
+                cfg.sfxVol = clampInt(cfg.sfxVol + d, 0, 10);
+                sound.setSfxVolume(cfg.sfxVol * 100);
+                sound.playSFX(SoundEffect::LineClear);          // nghe thu
+            }
+            else if (sel == 1){
+                cfg.musicVol = clampInt(cfg.musicVol + d, 0, 10);
+                sound.setBGMVolume(cfg.musicVol * 100);
+                sound.previewBGM();                             // nghe thu
+            }
             else if (sel == 2) cfg.theme    = (cfg.theme + 3 + d) % 3;
             else if (sel == 3) cfg.ghost    = !cfg.ghost;
         } else if (c == 13 || c == ' '){
             if (sel == 3) cfg.ghost = !cfg.ghost;
             else if (sel == 4) keyConfigMenu();
-            else if (sel == 5) resetSettings();
+            else if (sel == 5){ resetSettings(); applyAudioSettings(); }
         }
     }
     saveSettings();
@@ -1144,17 +1158,15 @@ bool resultScreen(int mode){
     }
 }
 
-int main()
-{
+int main(){
     srand(time(0));
     hOut = GetStdHandle(STD_OUTPUT_HANDLE);
     loadSettings();
     loadLeaderboard();
-
-   
+    
     sound.init("assets/audio");
-    sound.setBGMVolume(cfg.musicVol * 100);
-
+    applyAudioSettings();
+    
     highScore = weekly.empty() ? 0 : weekly[0].score;   // BEST = diem cao nhat tuan
     setTimerResolution(true);
     CONSOLE_CURSOR_INFO ci;
@@ -1178,7 +1190,7 @@ int main()
             if (!resultScreen(mode)) break;      // M: ve menu, R: choi lai
         }
     }
-
+    
     sound.stopBGM();
     ci.bVisible = TRUE;
     SetConsoleCursorInfo(hOut, &ci);
