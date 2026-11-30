@@ -54,7 +54,7 @@ g++ -std=c++17 src/*.cpp -o tetris.exe
 * **Màn hình kết quả (áp dụng cả Classic và 2 người):** Hiển thị điểm, số hàng, lý do kết thúc; nhấn `R` để chơi lại hoặc `M` để về menu.
 
 ### Luật chơi & Cách tính điểm
-- **Chế độ chơi đơn (Classic):** Xếp các khối (`I`, `O`, `T`, `S`, `Z`, `J`, `L`) lấp đầy hàng ngang; xóa 1 / 2 / 3 / 4 hàng ("Tetris") nhận lần lượt `100` / `300` / `500` / `800` điểm (nhân theo **Level**, tăng sau mỗi 10 hàng xóa) kèm thưởng combo và số ô rơi khi thả chậm/nhanh; hỗ trợ tạm dừng (`P`) và lưu điểm cao/bảng xếp hạng tuần.
+- **Chế độ chơi đơn (Classic):** Xếp các khối (`I`, `O`, `T`, `S`, `Z`, `J`, `L`) lấp đầy hàng ngang; xóa 1 / 2 / 3 / 4 hàng ("Tetris") nhận lần lượt `100` / `300` / `500` / `800` điểm (nhân theo **Level**, tăng sau mỗi 10 hàng xóa) kèm thưởng combo; hỗ trợ tạm dừng (`P`) và lưu điểm cao/bảng xếp hạng tuần.
 - **Chế độ hai người:** Hai bảng chơi cạnh nhau, cùng một dãy khối theo cùng thứ tự nhưng mỗi người có tốc độ và điểm riêng; hiện điểm hai bên và đồng hồ đếm ngược ở giữa (tối đa **5 phút**). Không có tạm dừng; ai đầy bảng hoặc đầu hàng trước thì thua, hết giờ mà cả hai còn sống thì ai nhiều điểm hơn thắng, bằng điểm thì hòa.
 
 ---
