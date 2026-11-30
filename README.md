@@ -77,6 +77,8 @@ g++ -std=c++17 src/main.cpp src/SoundManager.cpp -o main.exe -lwinmm
   ]
 }
 ```
+- Ctrl+Shift+B biên dịch.
+- Ctrl+Shift+P → Tasks: Run Task → Run Tetris mở game trong cửa sổ cmd riêng, đúng thư mục.
 ### Bảng phím điều khiển
 | Chức năng | Classic | 2 người (P1) | 2 người (P2) |
 | :--- | :---: | :---: | :---: |
