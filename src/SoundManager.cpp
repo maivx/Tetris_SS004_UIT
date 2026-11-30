@@ -1,4 +1,4 @@
-﻿#include "SoundManager.h"
+#include "SoundManager.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
